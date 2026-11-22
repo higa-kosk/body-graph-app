@@ -30,6 +30,7 @@ export default function HistoryScreen() {
 			const startDate = startDateObj.toISOString().split('T')[0]
 
 			const response = await apiClient.get(`/records?start_date=${startDate}&end_date=${endDate}`)
+
 			// 日付降順にソートしておく
 			const sortedData = (response.data.data || []).sort(
 				(a: any, b: any) => new Date(b.recorded_at).getTime() - new Date(a.recorded_at).getTime()
@@ -68,7 +69,7 @@ export default function HistoryScreen() {
 							</View>
 							<View style={styles.row}>
 								<Text style={styles.label}>体重： <Text style={styles.valueYellow}>{item.weight} kg</Text></Text>
-								<Text style={styles.label}>体脂肪率： <Text style={styles.valueWhite}>{item.body_fat} %</Text></Text>
+								<Text style={styles.label}>体脂肪率： <Text style={styles.valueWhite}>{item.body_fat.toFixed(1)} %</Text></Text>
 							</View>
 							<View style={styles.row}>
 								<Text style={styles.label}>歩数： <Text style={styles.valueWhite}>{item.steps} 歩</Text></Text>

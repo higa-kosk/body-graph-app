@@ -1,8 +1,17 @@
 import React, { useEffect, useState } from 'react'
 import { StyleSheet, Text, View, TextInput, TouchableOpacity, ScrollView, Alert, ActivityIndicator } from 'react-native'
 import apiClient from '@/services/api'
-import DualAxisChart, { BodyCompositionPieChart } from '@/components/DualAxisChart'
+import DualAxisChart from '@/components/DualAxisChart'
+import BodyCompositionPieChart from '@/components/BodyCompositionPieChart'
 import { AxiosError } from 'axios'
+
+const PERIOD_TABS = [
+	{ days: 7, label: '1週間' },
+	{ days: 30, label: '1ヶ月間' },
+	{ days: 90, label: '3ヶ月間' },
+	{ days: 180, label: '半年間' },
+	{ days: 365, label: '1年間' },
+]
 
 export default function HomeScreen() {
 	const [records, setRecords] = useState<any[]>([])
@@ -13,7 +22,7 @@ export default function HomeScreen() {
 
 	// 表示する期間の状態保持
 	const [periodDays, setPeriodDays] = useState(7)
-	const [periodLabel, setPeriodLabel] = useState('Weekly')
+	const [periodLabel, setPeriodLabel] = useState('1週間')
 
 	// 期間指定で記録データを取得する関数
 	const fetchRecords = async (days: number) => {
@@ -24,6 +33,7 @@ export default function HomeScreen() {
 			const startDate = startDateObj.toISOString().split('T')[0]
 
 			const response = await apiClient.get(`/records?start_date=${startDate}&end_date=${endDate}`)
+
 			// 日付昇順にソートしておく
 			const sortedData = (response.data.data || []).sort(
 				(a: any, b: any) => new Date(a.recorded_at).getTime() - new Date(b.recorded_at).getTime()
@@ -72,6 +82,7 @@ export default function HomeScreen() {
 			}
 
 			await apiClient.post('/records', payload)
+
 			Alert.alert('成功', '記録を保存しました')
 			setWeight('')
 			setBodyFat('')
@@ -84,10 +95,13 @@ export default function HomeScreen() {
 		}
 	}
 
-	// グラフ用データの組み立て
-	const weights = records.map((r) => r.weight)
-	const avgWeight = weights.length > 0 ? (weights.reduce((a, b) => a + b, 0) / weights.length).toFixed(1) : '-'
-	const latestRecord = records.length > 0 ? records[records.length - 1] : { weight: 0, body_fat: 0 }
+	// グラフ・パイチャート用データの集計
+	const weights = records.map((r) => r.weight).filter((v) => typeof v === 'number')
+	const bodyFats = records.map((r) => r.body_fat).filter((v) => typeof v === 'number')
+
+	const avgWeightNum = weights.length > 0 ? weights.reduce((a, b) => a + b, 0) / weights.length : 0
+	const avgBodyFatNum = bodyFats.length > 0 ? bodyFats.reduce((a, b) => a + b, 0) / bodyFats.length : 0
+	const avgWeightDisplay = weights.length > 0 ? avgWeightNum.toFixed(1) : '-'
 
 	if (isInitialLoading) {
 		return (
@@ -97,55 +111,49 @@ export default function HomeScreen() {
 			</View>
 		)
 	}
-	
+
 	return (
 
 		<ScrollView contentContainerStyle={styles.container}>
 			<Text style={styles.appTitle}>Body Graph</Text>
 
-			{/* --- 1. グラフカード（Weekly / Monthly etc.） --- */}
+			{/* --- タイトル直下の期間選択 pills */}
+			<View style={[styles.periodTabs, styles.dashboardContainer, styles.topPeriodTabs]}>
+				{PERIOD_TABS.map((tab) => (
+					<TouchableOpacity
+						key={tab.days}
+						style={[styles.periodBtn, periodDays === tab.days && styles.periodBtnActive]}
+						onPress={() => handlePeriodChange(tab.days, tab.label)}
+					>
+						<Text style={[styles.periodBtnText, periodDays === tab.days && styles.periodBtnTextActive]}>
+							{tab.label}
+						</Text>
+					</TouchableOpacity>
+				))}
+			</View>
+
+			{/* --- 1. 折れ線グラフカード --- */}
 			<View style={[styles.card, styles.dashboardContainer]}>
-
 				<View style={styles.cardHeader}>
-					<Text style={styles.cardTitle}>{periodLabel} ▾</Text>
-					<Text style={styles.subText}>Average: <Text style={{ color: '#ffd166' }}>{avgWeight}kg</Text></Text>
-				</View>
-
-				{/* ピルシェイプの期間タブ */}
-				<View style={styles.periodTabs}>
-					{[
-						{ days: 7, label: '1週間' },
-						{ days: 30, label: '1ヶ月間' },
-						{ days: 90, label: '3ヶ月間' },
-						{ days: 180, label: '半年間' },
-						{ days: 365, label: '1年間' },
-					].map((tab) => (
-						<TouchableOpacity
-							key={tab.days}
-							style={[styles.periodBtn, periodDays === tab.days && styles.periodBtnActive]}
-							onPress={() => handlePeriodChange(tab.days, tab.label)}
-						>
-							<Text style={[styles.periodBtnText, periodDays === tab.days && styles.periodBtnTextActive]}>
-								{tab.label}
-							</Text>
-						</TouchableOpacity>
-					))}
+					<Text style={styles.cardTitle}>記録の履歴</Text>
+					<Text style={styles.subText}>
+						{periodLabel}の平均値<br />
+						<Text style={{ color: '#ffd166', fontWeight: 'normal' }}>体重 {avgWeightDisplay}kg</Text><br />
+						<Text style={{ color: '#ffffff', fontWeight: 'normal' }}>体脂肪率 {avgBodyFatNum.toFixed(1)}kg</Text>
+					</Text>
 				</View>
 
 				<DualAxisChart records={records} showWeight={true} showBodyFat={true} showSteps={true} />
-
 			</View>
 
-			{/* --- 2. 体組成カード（Current body composition） --- */}
+			{/* --- 2. 体組成カード（選択期間の平均値） --- */}
 			<View style={[styles.card, styles.dashboardContainer]}>
-
 				<View style={styles.cardHeader}>
-					<Text style={styles.cardTitle}>Body Composition</Text>
-					<Text style={styles.subText}>Today ▾</Text>
+					<Text style={styles.cardTitle}>体組成</Text>
+					<Text style={styles.subText}>{`${periodLabel}の平均値`}</Text>
 				</View>
 
-				<BodyCompositionPieChart weight={latestRecord.weight} bodyFatPercentage={latestRecord.body_fat} />
-
+				<BodyCompositionPieChart weight={avgWeightNum} bodyFatPercentage={avgBodyFatNum} />
 			</View>
 
 			{/* --- 3. データ入力フォーム */}
@@ -193,10 +201,15 @@ const styles = StyleSheet.create({
 		flexGrow: 1,
 		backgroundColor: '#0b132b',
 	},
-	appTitle: { fontSize: 32, fontWeight: '900', color: '#48cae4', textAlign: 'center', marginVertical: 16, letterSpacing: 1 },
+	appTitle: { fontSize: 32, fontWeight: '900', color: '#48cae4', textAlign: 'center', marginTop: 16, marginBottom: 12, letterSpacing: 1 },
 	dashboardContainer: { width: '100%', maxWidth: 600, alignSelf: 'center', paddingHorizontal: 16 },
+	topPeriodTabs: {
+		backgroundColor: 'rgba(255, 255, 255, 0.08)',
+		marginBottom: 18,
+		paddingHorizontal: 6,
+	},
 	card: {
-		backgroundColor: '#0096c7', // ポップで鮮やかなネオンブルー
+		backgroundColor: '#0096c7',
 		borderRadius: 28,
 		padding: 20,
 		marginBottom: 18,
@@ -206,7 +219,7 @@ const styles = StyleSheet.create({
 		shadowRadius: 10,
 		elevation: 8,
 	},
-	cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 12 },
+	cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
 	cardTitle: { fontSize: 20, fontWeight: '800', color: '#ffffff', letterSpacing: 0.5 },
 	subText: { fontSize: 14, color: '#ffffff', fontWeight: '700' },
 	periodTabs: { flexDirection: 'row', backgroundColor: 'rgba(0,0,0,0.15)', borderRadius: 20, padding: 4, marginBottom: 14 },
