@@ -219,7 +219,7 @@ const styles = StyleSheet.create({
 		shadowRadius: 10,
 		elevation: 8,
 	},
-	cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+	cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 },
 	cardTitle: { fontSize: 20, fontWeight: '800', color: '#ffffff', letterSpacing: 0.5 },
 	subText: { fontSize: 14, color: '#ffffff', fontWeight: '700' },
 	periodTabs: { flexDirection: 'row', backgroundColor: 'rgba(0,0,0,0.15)', borderRadius: 20, padding: 4, marginBottom: 14 },

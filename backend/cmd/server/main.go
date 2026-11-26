@@ -61,6 +61,8 @@ func main() {
 		{
 			secureGroup.POST("/records", handlers.CreateRecord)
 			secureGroup.GET("/records", handlers.GetRecords)
+			secureGroup.GET("/me", handlers.GetMe)
+			secureGroup.PUT("/me/height", handlers.UpdateHeight)
 		}
 	}
 
