@@ -1,9 +1,22 @@
 import React, { useEffect, useState } from 'react'
-import { StyleSheet, Text, View, TextInput, TouchableOpacity, ScrollView, Alert, ActivityIndicator } from 'react-native'
+import {
+	ActivityIndicator,
+	Alert,
+	LayoutChangeEvent,
+	Platform,
+	ScrollView,
+	StyleSheet,
+	Text,
+	TextInput,
+	TouchableOpacity,
+	View,
+} from 'react-native'
+import { useHeaderHeight } from '@react-navigation/elements'
+import { AxiosError } from 'axios'
 import apiClient from '@/services/api'
 import DualAxisChart from '@/components/DualAxisChart'
 import BodyCompositionPieChart from '@/components/BodyCompositionPieChart'
-import { AxiosError } from 'axios'
+import { FontAwesome } from '@expo/vector-icons'
 
 const PERIOD_TABS = [
 	{ days: 7, label: '1週間' },
@@ -13,7 +26,23 @@ const PERIOD_TABS = [
 	{ days: 365, label: '1年間' },
 ]
 
+const getSafeHeaderHeight = (rawHeight: number): number => {
+	if (typeof rawHeight === 'number' && !Number.isNaN(rawHeight) && rawHeight > 0) {
+		return rawHeight
+	}
+	return Platform.OS === 'web' ? 56 : 64
+}
+
 export default function HomeScreen() {
+
+	let rawHeaderHeight = 0
+	try {
+		rawHeaderHeight = useHeaderHeight()
+	} catch {
+		rawHeaderHeight = 0
+	}
+	const topOffset = Math.min(getSafeHeaderHeight(rawHeaderHeight), 58)
+
 	const [records, setRecords] = useState<any[]>([])
 	const [isInitialLoading, setIsInitialLoading] = useState(true)
 	const [weight, setWeight] = useState('')
@@ -23,10 +52,13 @@ export default function HomeScreen() {
 	// 表示する期間の状態保持
 	const [periodDays, setPeriodDays] = useState(7)
 	const [periodLabel, setPeriodLabel] = useState('1週間')
+	const [periodBarHeight, setPeriodBarHeight] = useState(0)
 
 	// 期間指定で記録データを取得する関数
 	const fetchRecords = async (days: number) => {
+
 		try {
+
 			const endDate = new Date().toISOString().split('T')[0]
 			const startDateObj = new Date()
 			startDateObj.setDate(startDateObj.getDate() - days)
@@ -41,6 +73,7 @@ export default function HomeScreen() {
 			setRecords(sortedData)
 
 		} catch (error) {
+
 			const aError = error as AxiosError
 
 			console.log('【Axios Request URL】:', `${aError.config?.baseURL || ''}${aError.config?.url || ''}`)
@@ -63,6 +96,13 @@ export default function HomeScreen() {
 	const handlePeriodChange = (days: number, label: string) => {
 		setPeriodDays(days)
 		setPeriodLabel(label)
+	}
+
+	const handlePeriodBarLayout = (event: LayoutChangeEvent) => {
+		const h = event.nativeEvent.layout.height
+		if (h > 0 && h !== periodBarHeight) {
+			setPeriodBarHeight(h)
+		}
 	}
 
 	// データを新規に記録・保存する関数
@@ -103,135 +143,199 @@ export default function HomeScreen() {
 	const avgBodyFatNum = bodyFats.length > 0 ? bodyFats.reduce((a, b) => a + b, 0) / bodyFats.length : 0
 	const avgWeightDisplay = weights.length > 0 ? avgWeightNum.toFixed(1) : '-'
 
+	const contentTopPadding = periodBarHeight > 0 ? periodBarHeight + 8 : topOffset + 56
+
 	if (isInitialLoading) {
 		return (
-			<View style={[styles.container, styles.loginScreen]}>
+			<View style={[styles.screen, styles.loadingContainer]}>
 				<ActivityIndicator size='large' color='#48cae4' />
-				<Text style={styles.loadingScreenText}>データを読み込み中...</Text>
+				<Text style={styles.loadingText}>データを読み込み中...</Text>
 			</View>
 		)
 	}
 
 	return (
 
-		<ScrollView contentContainerStyle={styles.container}>
-			<Text style={styles.appTitle}>Body Graph</Text>
-
+		<View style={styles.screen}>
 			{/* --- タイトル直下の期間選択 pills */}
-			<View style={[styles.periodTabs, styles.dashboardContainer, styles.topPeriodTabs]}>
-				{PERIOD_TABS.map((tab) => (
-					<TouchableOpacity
-						key={tab.days}
-						style={[styles.periodBtn, periodDays === tab.days && styles.periodBtnActive]}
-						onPress={() => handlePeriodChange(tab.days, tab.label)}
-					>
-						<Text style={[styles.periodBtnText, periodDays === tab.days && styles.periodBtnTextActive]}>
-							{tab.label}
+			<View
+				style={[styles.periodTabsWrapper, { paddingTop: topOffset + 8 }]}
+				onLayout={handlePeriodBarLayout}
+			>
+				<View style={[styles.periodTabs, styles.contentContainer]}>
+					{PERIOD_TABS.map((tab) => (
+						<TouchableOpacity
+							key={tab.days}
+							style={[styles.periodBtn, periodDays === tab.days && styles.periodBtnActive]}
+							onPress={() => handlePeriodChange(tab.days, tab.label)}
+						>
+							<Text style={[styles.periodBtnText, periodDays === tab.days && styles.periodBtnTextActive]}>
+								{tab.label}
+							</Text>
+						</TouchableOpacity>
+					))}
+				</View>
+			</View>
+
+			<ScrollView
+				style={styles.scroll}
+				contentContainerStyle={[
+					styles.scrollContent,
+					{ paddingTop: contentTopPadding },
+				]}
+			>
+				{/* --- 1. 折れ線グラフカード --- */}
+				<View style={[styles.card, styles.contentContainer]}>
+					<View style={styles.cardHeader}>
+						<Text style={styles.cardTitle}>記録の履歴</Text>
+						<Text style={styles.subText}>
+							{periodLabel}の平均値{'\n'}
+							<Text style={{ color: '#ffd166', fontWeight: 'normal' }}>体重 {avgWeightDisplay}kg</Text>
+							{'\n'}
+							<Text style={{ color: '#ffffff', fontWeight: 'normal' }}>体脂肪率 {avgBodyFatNum.toFixed(1)}%</Text>
 						</Text>
+					</View>
+
+					<DualAxisChart records={records} showWeight={true} showBodyFat={true} showSteps={true} />
+				</View>
+
+				{/* --- 2. 体組成カード（選択期間の平均値） --- */}
+				<View style={[styles.card, styles.contentContainer]}>
+					<View style={styles.cardHeader}>
+						<Text style={styles.cardTitle}>体組成</Text>
+						<Text style={styles.subText}>{`${periodLabel}の平均値`}</Text>
+					</View>
+
+					<BodyCompositionPieChart weight={avgWeightNum} bodyFatPercentage={avgBodyFatNum} />
+				</View>
+
+				{/* --- 3. データ入力フォーム */}
+				<View style={[styles.formCard, styles.contentContainer]}>
+					<Text style={styles.formTitle}><FontAwesome name='pencil-square' size={16} color='#ffd166' /> 本日の記録を追加</Text>
+					<TextInput
+						style={styles.input}
+						placeholder='体重（kg） 例： 54.2'
+						keyboardType='numeric'
+						value={weight}
+						onChangeText={setWeight}
+						placeholderTextColor='#a0a0a0'
+					/>
+					<TextInput
+						style={styles.input}
+						placeholder='体脂肪率（%） 例： 18.0'
+						keyboardType='numeric'
+						value={bodyFat}
+						onChangeText={setBodyFat}
+						placeholderTextColor='#a0a0a0'
+					/>
+					<TextInput
+						style={styles.input}
+						placeholder='歩数 例： 7500'
+						keyboardType='numeric'
+						value={steps}
+						onChangeText={setSteps}
+						placeholderTextColor='#a0a0a0'
+					/>
+
+					<TouchableOpacity style={styles.saveButton} onPress={handleSaveRecord}>
+						<Text style={styles.saveButtonText}>記録を保存する</Text>
 					</TouchableOpacity>
-				))}
-			</View>
-
-			{/* --- 1. 折れ線グラフカード --- */}
-			<View style={[styles.card, styles.dashboardContainer]}>
-				<View style={styles.cardHeader}>
-					<Text style={styles.cardTitle}>記録の履歴</Text>
-					<Text style={styles.subText}>
-						{periodLabel}の平均値<br />
-						<Text style={{ color: '#ffd166', fontWeight: 'normal' }}>体重 {avgWeightDisplay}kg</Text><br />
-						<Text style={{ color: '#ffffff', fontWeight: 'normal' }}>体脂肪率 {avgBodyFatNum.toFixed(1)}kg</Text>
-					</Text>
 				</View>
-
-				<DualAxisChart records={records} showWeight={true} showBodyFat={true} showSteps={true} />
-			</View>
-
-			{/* --- 2. 体組成カード（選択期間の平均値） --- */}
-			<View style={[styles.card, styles.dashboardContainer]}>
-				<View style={styles.cardHeader}>
-					<Text style={styles.cardTitle}>体組成</Text>
-					<Text style={styles.subText}>{`${periodLabel}の平均値`}</Text>
-				</View>
-
-				<BodyCompositionPieChart weight={avgWeightNum} bodyFatPercentage={avgBodyFatNum} />
-			</View>
-
-			{/* --- 3. データ入力フォーム */}
-			<View style={[styles.formCard, styles.dashboardContainer]}>
-
-				<Text style={styles.formTitle}>✨ 本日の記録を追加</Text>
-				<TextInput
-					style={styles.input}
-					placeholder='体重（kg） 例： 54.2'
-					keyboardType='numeric'
-					value={weight}
-					onChangeText={setWeight}
-					placeholderTextColor='#a0a0a0'
-				/>
-				<TextInput
-					style={styles.input}
-					placeholder='体脂肪率（%） 例： 18.0'
-					keyboardType='numeric'
-					value={bodyFat}
-					onChangeText={setBodyFat}
-					placeholderTextColor='#a0a0a0'
-				/>
-				<TextInput
-					style={styles.input}
-					placeholder='歩数 例： 7500'
-					keyboardType='numeric'
-					value={steps}
-					onChangeText={setSteps}
-					placeholderTextColor='#a0a0a0'
-				/>
-
-				<TouchableOpacity style={styles.saveButton} onPress={handleSaveRecord}>
-					<Text style={styles.saveButtonText}>記録を保存する</Text>
-				</TouchableOpacity>
-
-			</View>
-		</ScrollView>
+			</ScrollView>
+		</View>
 	)
 }
 
 const styles = StyleSheet.create({
-	container: {
-		padding: 16,
-		paddingBottom: 0,
-		flexGrow: 1,
+	screen: {
+		flex: 1,
 		backgroundColor: '#0b132b',
 	},
-	appTitle: { fontSize: 32, fontWeight: '900', color: '#48cae4', textAlign: 'center', marginTop: 16, marginBottom: 12, letterSpacing: 1 },
-	dashboardContainer: { width: '100%', maxWidth: 600, alignSelf: 'center', paddingHorizontal: 16 },
-	topPeriodTabs: {
+	scroll: {
+		flex: 1,
+	},
+	scrollContent: {
+		paddingHorizontal: 16,
+		paddingBottom: 32,
+	},
+	contentContainer: {
+		width: '100%',
+		maxWidth: 600,
+		alignSelf: 'center',
+	},
+	periodTabsWrapper: {
+		position: 'absolute',
+		top: 0,
+		left: 0,
+		right: 0,
+		zIndex: 10,
+		backgroundColor: 'transparent',
+		paddingHorizontal: 16,
+		paddingBottom: 10,
+	},
+	periodTabs: {
+		flexDirection: 'row',
 		backgroundColor: 'rgba(255, 255, 255, 0.08)',
-		marginBottom: 18,
-		paddingHorizontal: 6,
+		borderRadius: 20,
+		padding: 4,
+	},
+	periodBtn: {
+		flex: 1,
+		paddingVertical: 6,
+		borderRadius: 16,
+		alignItems: 'center',
+	},
+	periodBtnActive: {
+		backgroundColor: '#4cc9f0',
+		shadowColor: '#000',
+		shadowOffset: { width: 0, height: 2 },
+		shadowOpacity: 0.15,
+		shadowRadius: 3,
+		elevation: 2,
+	},
+	periodBtnText: {
+		color: 'rgba(255, 255, 255, 0.7)',
+		fontSize: 12,
+		fontWeight: '700',
+	},
+	periodBtnTextActive: {
+		color: '#0b132b',
+		fontWeight: '800',
 	},
 	card: {
 		backgroundColor: '#0096c7',
 		borderRadius: 28,
 		padding: 20,
-		marginBottom: 18,
+		marginBottom: 16,
 		shadowColor: '#00b4d8',
 		shadowOffset: { width: 0, height: 6 },
 		shadowOpacity: 0.35,
 		shadowRadius: 10,
 		elevation: 8,
 	},
-	cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 },
-	cardTitle: { fontSize: 20, fontWeight: '800', color: '#ffffff', letterSpacing: 0.5 },
-	subText: { fontSize: 14, color: '#ffffff', fontWeight: '700' },
-	periodTabs: { flexDirection: 'row', backgroundColor: 'rgba(0,0,0,0.15)', borderRadius: 20, padding: 4, marginBottom: 14 },
-	periodBtn: { flex: 1, paddingVertical: 6, borderRadius: 16, alignItems: 'center' },
-	periodBtnActive: { backgroundColor: '#ffffff', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.15, shadowRadius: 3, elevation: 2 },
-	periodBtnText: { color: 'rgba(255,255,255,0.8)', fontSize: 12, fontWeight: '700' },
-	periodBtnTextActive: { color: '#03045e' },
+	cardHeader: {
+		flexDirection: 'row',
+		justifyContent: 'space-between',
+		alignItems: 'flex-start',
+		marginBottom: 12,
+	},
+	cardTitle: {
+		fontSize: 20,
+		fontWeight: '800',
+		color: '#ffffff',
+		letterSpacing: 0.5,
+	},
+	subText: {
+		fontSize: 14,
+		color: '#ffffff',
+		fontWeight: '700',
+		textAlign: 'right',
+	},
 	formCard: {
 		backgroundColor: '#ffffff',
 		borderRadius: 28,
 		padding: 22,
-		marginBottom: 30,
+		marginBottom: 16,
 		overflow: 'hidden',
 		shadowColor: '#000',
 		shadowOffset: { width: 0, height: 4 },
@@ -239,18 +343,46 @@ const styles = StyleSheet.create({
 		shadowRadius: 8,
 		elevation: 5,
 	},
-	formTitle: { fontSize: 17, fontWeight: '800', color: '#121214', marginBottom: 14 },
-	input: { borderWidth: 1.5, borderColor: '#e0e0e0', borderRadius: 14, padding: 12, marginBottom: 12, fontSize: 15, backgroundColor: '#fcfcfc', color: '#333' },
-	saveButton: { backgroundColor: '#48cae4', padding: 14, borderRadius: 14, alignItems: 'center', shadowColor: '#48cae4', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 5, elevation: 3 },
-	saveButtonText: { color: '#ffffff', fontSize: 16, fontWeight: '800', letterSpacing: 0.5 },
-	loginScreen: {
+	formTitle: {
+		fontSize: 17,
+		fontWeight: '800',
+		color: '#121214',
+		marginBottom: 14,
+	},
+	input: {
+		borderWidth: 1.5,
+		borderColor: '#e0e0e0',
+		borderRadius: 14,
+		padding: 12,
+		marginBottom: 12,
+		fontSize: 15,
+		backgroundColor: '#fcfcfc',
+		color: '#333',
+	},
+	saveButton: {
+		backgroundColor: '#48cae4',
+		padding: 14,
+		borderRadius: 14,
+		alignItems: 'center',
+		shadowColor: '#48cae4',
+		shadowOffset: { width: 0, height: 4 },
+		shadowOpacity: 0.3,
+		shadowRadius: 5,
+		elevation: 3,
+	},
+	saveButtonText: {
+		color: '#ffffff',
+		fontSize: 16,
+		fontWeight: '800',
+		letterSpacing: 0.5,
+	},
+	loadingContainer: {
 		...StyleSheet.absoluteFill,
-		backgroundColor: '#0b132b',
 		justifyContent: 'center',
 		alignItems: 'center',
 		zIndex: 999,
 	},
-	loadingScreenText: {
+	loadingText: {
 		marginTop: 14,
 		color: '#e0fbfc',
 		fontSize: 14,

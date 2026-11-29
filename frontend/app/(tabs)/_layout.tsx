@@ -1,20 +1,48 @@
 import { Tabs, useRouter } from 'expo-router'
 import {
-	TouchableOpacity, 
-	StyleSheet, 
-	View, 
-	Text,
-	Modal,
-	TextInput,
-	TouchableWithoutFeedback,
-	Alert,
 	Platform,
+	StyleSheet, 
+	Text,
+	TouchableOpacity, 
+	View,
+	ViewStyle,
 } from 'react-native'
+import { BlurView } from 'expo-blur'
 import { FontAwesome, Ionicons } from '@expo/vector-icons'
 import { removeToken } from '@/services/auth'
 import apiClient from '@/services/api'
 import { useEffect, useState } from 'react'
 import * as SecureStore from 'expo-secure-store'
+import AccountMenuModal from '@/components/AccountMenuModal'
+import HeightSettingModal from '@/components/HeightSettingModal'
+
+const webFrostedStyle: ViewStyle =
+	Platform.OS === 'web'
+		? ({
+			backgroundColor: 'rgba(11, 19, 43, 0.72)',
+			backdropFilter: 'blur(16px)',
+			WebkitBackdropFilter: 'blur(16px)',
+			} as ViewStyle)
+		: {}
+
+function FrostedHeaderBackground() {
+	if (Platform.OS === 'web') {
+		return <View style={[StyleSheet.absoluteFill, webFrostedStyle]} />
+	}
+
+
+	return (
+		<View style={StyleSheet.absoluteFill}>
+			<BlurView intensity={45} tint='dark' style={StyleSheet.absoluteFill} />
+			<View
+				style={[
+					StyleSheet.absoluteFill,
+					{ backgroundColor: 'rgba(11, 19, 43, 0.7)' },
+				]}
+			/>
+		</View>
+	)
+}
 
 export default function TabLayout() {
 	const router = useRouter()
@@ -25,8 +53,6 @@ export default function TabLayout() {
 	// models.UserのName/Heightに対応した状態
 	const [userName, setUserName] = useState<string>('ユーザー')
 	const [height, setHeight] = useState<number | null>(null)
-	const [heightInput, setHeightInput] = useState<string>('')
-	const [savingHeight, setSavingHeight] = useState(false)
 
 	const fetchUserProfile = async () => {
 		try {
@@ -38,7 +64,6 @@ export default function TabLayout() {
 			const currentHeight = user?.Height ?? user?.height
 			if (typeof currentHeight === 'number' && currentHeight > 0) {
 				setHeight(currentHeight)
-				setHeightInput(String(currentHeight))
 			} 
 		} catch (error) {
 			console.log('Failed to fetch user profile:', error)
@@ -87,7 +112,6 @@ export default function TabLayout() {
 	// 「身長を設定する」モーダルを開く
 	const handleOpenHeightModal = () => {
 		setMenuVisible(false)
-		setHeightInput(height !== null ? String(height) : '')
 		setHeightModalVisible(true)
 	}
 
@@ -98,29 +122,9 @@ export default function TabLayout() {
 	}
 
 	// 身長（cm / float64）を保存
-	const handleSaveHeight = async () => {
-		const parsed = parseFloat(heightInput)
-		if (Number.isNaN(parsed) || parsed < 1 || parsed > 280) {
-			Alert.alert('入力エラー', '身長（cm）を1～280の範囲で正しく入力してください')
-			return
-		}
-
-		try {
-
-			setSavingHeight(true)
-			await apiClient.put('/me/height', { height: parsed })
-			setHeight(parsed)
-			setHeightModalVisible(false)
-			Alert.alert('保存完了', `身長を${parsed}cmに更新しました`)
-
-		} catch (error) {
-			
-			console.log('Failed to update height:', error)
-			Alert.alert('エラー', '身長の保存に失敗しました')
-
-		} finally {
-			setSavingHeight(false)
-		}
+	const handleSavedHeight = (newHeight: number) => {
+		setHeight(newHeight)
+		setHeightModalVisible(false)
 	}
 
 	return (
@@ -128,13 +132,18 @@ export default function TabLayout() {
 			<Tabs 
 				screenOptions={{ 
 					headerShown: true,
+					headerTransparent: true,
+					headerTitleAlign: 'center',
+					headerBackground: () => <FrostedHeaderBackground />,
 					headerStyle: {
-						backgroundColor: '#0b132b',
+						backgroundColor: 'transparent',
 					},
 					headerTintColor: '#ffffff',
-					headerTitleStyle: {
-						fontWeight: 'bold',
-					},
+					headerTitle: () => (
+						<Text style={styles.appTitle} numberOfLines={1}>
+							Body Graph
+						</Text>
+					),
 					// 状態に応じてアイコンを動的に切り替える
 					headerRight: () => (
 						<View style={styles.buttonsWrapper}>
@@ -163,7 +172,7 @@ export default function TabLayout() {
 				<Tabs.Screen
 					name='index'
 					options={{
-						title: 'ホーム',
+						tabBarLabel: 'ホーム',
 						tabBarIcon: ({ color, focused, size }) => {
 							const iconColor = typeof color === 'string' ? color : '#8d99ae'
 							return (
@@ -179,7 +188,7 @@ export default function TabLayout() {
 				<Tabs.Screen
 					name='history'
 					options={{
-						title: '履歴',
+						tabBarLabel: '履歴',
 						tabBarIcon: ({ color, focused, size }) => {
 							const iconColor = typeof color === 'string' ? color : '#8d99ae'
 							return (
@@ -195,106 +204,33 @@ export default function TabLayout() {
 			</Tabs>
 
 			{/* アカウントメニューモーダル */}
-			<Modal
+			<AccountMenuModal
 				visible={menuVisible}
-				transparent
-				animationType='fade'
-				onRequestClose={() => setMenuVisible(false)}
-			>
-				<TouchableWithoutFeedback onPress={() => setMenuVisible(false)}>
-					<View style={styles.modalBackdrop}>
-						<TouchableWithoutFeedback onPress={() => {}}>
-							<View style={styles.menuCard}>
-								{/* 1. ログイン中のユーザー名 */}
-								<View style={styles.userHeader}>
-									<FontAwesome name='user-circle' size={32} color='#4cc9f0' />
-									<View style={styles.userMeta}>
-										<Text style={styles.userCaption}>ログイン中のユーザー</Text>
-										<Text style={styles.userNameText} numberOfLines={1}>
-											{userName}
-										</Text>
-										{height !== null && (
-											<Text style={styles.heightBadge}>現在の身長： {height}cm</Text>
-										)}
-									</View>
-								</View>
-
-								<View style={styles.divider} />
-
-								{/* 2. 身長を設定する */}
-								<TouchableOpacity
-									style={styles.menuItem}
-									onPress={handleOpenHeightModal}
->
-									<Ionicons name='resize-outline' size={20} color='#ffffff' />
-									<Text style={styles.menuItemText}>身長を設定する</Text>
-									<Ionicons name='chevron-forward' size={18} color='#8d99ae' />
-								</TouchableOpacity>
-
-								<View style={styles.divider} />
-
-								<TouchableOpacity style={styles.menuItem} onPress={handleLogout}>
-									<Ionicons name='log-out-outline' size={20} color='#ff6b6b' />
-									<Text style={[styles.menuItemText, styles.logoutText]}>
-										ログアウト
-									</Text>
-								</TouchableOpacity>
-							</View>
-						</TouchableWithoutFeedback>
-					</View>
-				</TouchableWithoutFeedback>
-			</Modal>
+				userName={userName}
+				height={height}
+				onClose={() => setMenuVisible(false)}
+				onOpenHeightModal={handleOpenHeightModal}
+				onLogout={handleLogout}
+			/>
 
 			{/* 身長設定モーダル */}
-			<Modal
+			<HeightSettingModal
 				visible={heightModalVisible}
-				transparent
-				animationType='fade'
-				onRequestClose={handleCancelHeightModal}
-			>
-				<View style={styles.modalBackdrop}>
-					<View style={styles.heightModalCard}>
-						<Text style={styles.heightModalTitle}>身長を設定する</Text>
-						<Text style={styles.heightModalSub}>身長（cm）を入力してください</Text>
-
-						<View style={styles.inputRow}>
-							<TextInput
-								style={styles.heightInput}
-								placeholder='例： 170.0'
-								placeholderTextColor='#8d99ae'
-								keyboardType='numeric'
-								value={heightInput}
-								onChangeText={setHeightInput}
-							/>
-							<Text style={styles.unitLabel}>cm</Text>
-						</View>
-
-						<View style={styles.modalActions}>
-							<TouchableOpacity
-								style={[styles.actionBtn, styles.cancelBtn]}
-								onPress={handleCancelHeightModal}
-								disabled={savingHeight}
-							>
-								<Text style={styles.cancelBtnText}>キャンセル</Text>
-							</TouchableOpacity>
-							<TouchableOpacity
-							style={[styles.actionBtn, styles.saveBtn]}
-							onPress={handleSaveHeight}
-							disabled={savingHeight}
-							>
-								<Text style={styles.saveBtnText}>
-									{savingHeight ? '保存中...' : '保存する'}
-								</Text>
-							</TouchableOpacity>
-						</View>
-					</View>
-				</View>
-			</Modal>
+				currentHeight={height}
+				onCancel={handleCancelHeightModal}
+				onSaved={handleSavedHeight}
+			/>
 		</>
 	)
 }
 
 const styles = StyleSheet.create({
+	appTitle: {
+		color: '#48cae4',
+		fontSize: 18,
+		fontWeight: '800',
+		letterSpacing: 0.5,
+	},
 	buttonsWrapper: {
 		flexDirection: 'row',
 		alignItems: 'center',
@@ -318,136 +254,5 @@ const styles = StyleSheet.create({
 		color: '#ffd166',
 		fontSize: 11,
 		fontWeight: 'bold',
-	},
-	modalBackdrop: {
-		flex: 1,
-		backgroundColor: 'rgba(0, 0, 0, 0.65)',
-		justifyContent: 'center',
-		alignItems: 'center',
-		padding: 20,
-	},
-	menuCard: {
-		width: '100%',
-		maxWidth: 340,
-		backgroundColor: '#1c2541',
-		borderRadius: 20,
-		padding: 16,
-		borderWidth: 1,
-		borderColor: 'rgba(255, 255, 255, 0.12)',
-	},
-	userHeader: {
-		flexDirection: 'row',
-		alignItems: 'center',
-		gap: 12,
-		paddingVertical: 4,
-	},
-	userMeta: {
-		flex: 1,
-	},
-	userCaption: {
-		fontSize: 11,
-		color: '#8d99ae',
-		fontWeight: '700',
-	},
-	userNameText: {
-		fontSize: 16,
-		color: '#ffffff',
-		fontWeight: '800',
-		marginTop: 2,
-	},
-	heightBadge: {
-		fontSize: 12,
-		color: '#4cc9f0',
-		fontWeight: '600',
-		marginTop: 2,
-	},
-	divider: {
-		height: 1,
-		backgroundColor: 'rgba(255, 255, 255, 0.1)',
-		marginVertical: 10,
-	},
-	menuItem: {
-		flexDirection: 'row',
-		alignItems: 'center',
-		paddingVertical: 10,
-		paddingHorizontal: 6,
-		gap: 10,
-	},
-	menuItemText: {
-		flex: 1,
-		fontSize: 15,
-		color: '#ffffff',
-		fontWeight: '600',
-	},
-	logoutText: {
-		color: '#ff6b6b',
-	},
-	heightModalCard: {
-		width: '100%',
-		maxWidth: 360,
-		backgroundColor: '#1c2541',
-		borderRadius: 20,
-		padding: 22,
-		borderWidth: 1,
-		borderColor: 'rgba(255, 255, 255, 0.12)',
-	},
-	heightModalTitle: {
-		fontSize: 18,
-		fontWeight: '800',
-		color: '#4cc9f0',
-		textAlign: 'center',
-		marginBottom: 6,
-	},
-	heightModalSub: {
-		fontSize: 12,
-		color: '#8d99ae',
-		textAlign: 'center',
-		marginBottom: 16,
-	},
-	inputRow: {
-		flexDirection: 'row',
-		alignItems: 'center',
-		gap: 8,
-		marginBottom: 18,
-	},
-	heightInput: {
-		flex: 1,
-		borderWidth: 1.5,
-		borderColor: 'rgba(255, 255, 255, 0.2)',
-		borderRadius: 12,
-		paddingHorizontal: 14,
-		paddingVertical: 10,
-		fontSize: 16,
-		color: '#ffffff',
-		backgroundColor: '#0b132b',
-	},
-	unitLabel: {
-		fontSize: 15,
-		color: '#ffffff',
-		fontWeight: '700',
-	},
-	modalActions: {
-		flexDirection: 'row',
-		gap: 10,
-	},
-	actionBtn: {
-		flex: 1,
-		paddingVertical: 12,
-		borderRadius: 12,
-		alignItems: 'center',
-	},
-	cancelBtn: {
-		backgroundColor: 'rgba(255, 255, 255, 0.08)',
-	},
-	cancelBtnText: {
-		color: '#8d99ae',
-		fontWeight: '700',
-	},
-	saveBtn: {
-		backgroundColor: '#4cc9f0',
-	},
-	saveBtnText: {
-		color: '#0b132b',
-		fontWeight: '800',
 	},
 })
