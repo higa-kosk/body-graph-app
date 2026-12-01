@@ -1,10 +1,25 @@
 import React, { useState } from 'react'
-import { StyleSheet, Text, View, TouchableOpacity, Alert, Modal, ActivityIndicator, Platform } from 'react-native'
+import { 
+	ActivityIndicator, 
+	Alert, 
+	Modal, 
+	Platform,
+	StyleSheet, 
+	Text, 
+	TextInput,
+	TouchableOpacity,
+	View,  
+} from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
 import * as Google from 'expo-auth-session/providers/google'
 import apiClient from '@/services/api'
 import { saveToken } from '@/services/auth'
+
+const generateDefaultUserName = (): string => {
+	const randomSixDigits = Math.floor(100000 + Math.random() * 900000)
+	return `user_${randomSixDigits}`
+}
 
 export default function LoginScreen() {
 	const router = useRouter()
@@ -12,6 +27,7 @@ export default function LoginScreen() {
 	const [isNavigating, setIsNavigating] = useState(false)
 	const [modalVisible, setModalVisible] = useState(false)
 	const [pendingUserData, setPendingUserData] = useState<any>(null)
+	const [registerName, setRegisterName] = useState('')
 
 	// Google認証フックの設定
 	// ※clientIdにはGoogle Cloud Consoleで作成したWeb用、または各プラットフォーム用のクライアントIDを指定する
@@ -38,6 +54,13 @@ export default function LoginScreen() {
 		router.replace('/(tabs)')
 	}
 
+	const openRegistrationModal = (payload: any) => {
+		setPendingUserData(payload)
+		setRegisterName(generateDefaultUserName())
+		setModalVisible(true)
+		setLoading(false)
+	}
+
 	// Googleログインボタンが押された時
 	const handleGoogleLoginPress = async () => {
 		if (loading || isNavigating) return
@@ -61,7 +84,7 @@ export default function LoginScreen() {
 					provider: 'google',
 					provider_id: '', // バックエンド側でidTokenから検証・抽出する為空で良い
 					email: '', // 同上
-					name: 'Googleユーザー',
+					name: '',
 					id_token: idToken,
 				}
 
@@ -69,9 +92,7 @@ export default function LoginScreen() {
 				const data = apiResponse.data
 
 				if (data.status === 'needs_registration') {
-					setPendingUserData(googlePayload)
-					setModalVisible(true)
-					setLoading(false)
+					openRegistrationModal(googlePayload)
 				} else {
 					await navigateToMainTab(data.token)
 				}
@@ -128,9 +149,19 @@ export default function LoginScreen() {
 	const handleConfirmRegister = async () => {
 		if (!pendingUserData || loading || isNavigating) return
 
+		const finalName = registerName.trim() || generateDefaultUserName()
+		if (finalName.length > 256) {
+			Alert.alert('入力エラー', 'ユーザー名は256文字以内で入力してください')
+			return
+		}
+
 		try {
 			setLoading(true)
-			const response = await apiClient.post('/auth/register', pendingUserData)
+			const registerPayload = {
+				...pendingUserData,
+				name: finalName,
+			}
+			const response = await apiClient.post('/auth/register', registerPayload)
 			const data = response.data
 
 			if (data.token) {
@@ -189,12 +220,24 @@ export default function LoginScreen() {
 							新しくアカウントを作成して利用を開始しますか？
 						</Text>
 
+						<Text style={styles.inputLabel}>ユーザーネーム</Text>
+						<TextInput
+							style={styles.nameInput}
+							value={registerName}
+							onChangeText={setRegisterName}
+							placeholder='例： user_123456'
+							placeholderTextColor='#8d99ae'
+							maxLength={256}
+							editable={!showOverlay}
+						/>
+
 						<View style={styles.modalButtons}>
 							<TouchableOpacity
 								style={[styles.modalBtn, styles.cancelBtn]}
 								onPress={() => {
 									setModalVisible(false)
 									setPendingUserData(null) // キャンセル時にクリア
+									setRegisterName('')
 								}}
 								disabled={showOverlay}
 							>
@@ -217,38 +260,38 @@ export default function LoginScreen() {
 }
 
 const styles = StyleSheet.create({
-	container: { 
-		flex: 1, 
-		justifyContent: 'center', 
-		alignItems: 'center', 
+	container: {
+		flex: 1,
+		justifyContent: 'center',
+		alignItems: 'center',
 		backgroundColor: '#0b132b',
-		padding: 20 
+		padding: 20,
 	},
 	content: {
 		width: '100%',
 		maxWidth: 400,
 		alignItems: 'center',
 	},
-	title: { 
-		fontSize: 32, 
-		fontWeight: '900', 
-		color: '#4cc9f0', 
+	title: {
+		fontSize: 32,
+		fontWeight: '900',
+		color: '#4cc9f0',
 		marginBottom: 8,
 		letterSpacing: 1,
 	},
-	subtitle: { 
-		fontSize: 14, 
-		color: '#8d99ae', 
+	subtitle: {
+		fontSize: 14,
+		color: '#8d99ae',
 		marginBottom: 48,
 		textAlign: 'center',
 	},
-	googleButton: { 
-		width: '100%', 
-		height: 52, 
-		backgroundColor: '#4285F4', 
-		justifyContent: 'center', 
-		alignItems: 'center', 
-		borderRadius: 16, 
+	googleButton: {
+		width: '100%',
+		height: 52,
+		backgroundColor: '#4285F4',
+		justifyContent: 'center',
+		alignItems: 'center',
+		borderRadius: 16,
 		marginBottom: 16,
 		shadowColor: '#000',
 		shadowOffset: { width: 0, height: 4 },
@@ -256,12 +299,12 @@ const styles = StyleSheet.create({
 		shadowRadius: 6,
 		elevation: 4,
 	},
-	appleButton: { 
-		width: '100%', 
-		height: 52, 
-		backgroundColor: '#ffffff', 
-		justifyContent: 'center', 
-		alignItems: 'center', 
+	appleButton: {
+		width: '100%',
+		height: 52,
+		backgroundColor: '#ffffff',
+		justifyContent: 'center',
+		alignItems: 'center',
 		borderRadius: 16,
 		shadowColor: '#000',
 		shadowOffset: { width: 0, height: 4 },
@@ -277,13 +320,10 @@ const styles = StyleSheet.create({
 	disabledButton: {
 		opacity: 0.6,
 	},
-	buttonText: { 
-		color: '#fff', 
-		fontSize: 16, 
-		fontWeight: 'bold', 
-	},
-	loadingContainer: {
-		marginTop: 24,
+	buttonText: {
+		color: '#fff',
+		fontSize: 16,
+		fontWeight: 'bold',
 	},
 	modalOverlay: {
 		flex: 1,
@@ -313,7 +353,24 @@ const styles = StyleSheet.create({
 		color: '#ffffff',
 		textAlign: 'center',
 		lineHeight: 22,
-		marginBottom: 24,
+		marginBottom: 18,
+	},
+	inputLabel: {
+		fontSize: 12,
+		color: '#8d99ae',
+		fontWeight: '700',
+		marginBottom: 6,
+	},
+	nameInput: {
+		borderWidth: 1.5,
+		borderColor: 'rgba(255, 255, 255, 0.2)',
+		borderRadius: 12,
+		paddingHorizontal: 14,
+		paddingVertical: 10,
+		fontSize: 15,
+		color: '#ffffff',
+		backgroundColor: '#0b132b',
+		marginBottom: 20,
 	},
 	modalButtons: {
 		flexDirection: 'row',

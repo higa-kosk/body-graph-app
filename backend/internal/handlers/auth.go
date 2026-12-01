@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 
 	"body-graph/backend/internal/database"
 	"body-graph/backend/internal/middleware"
@@ -120,8 +121,8 @@ func RegisterUser(c *gin.Context) {
 
 	// 新規ユーザー作成（Userモデルの構造に準拠）
 	newUser := models.User{
-		Email:      input.Email,
-		Name:       input.Name,
+		Email:      strings.TrimSpace(input.Email),
+		Name:       strings.TrimSpace(input.Name),
 		Provider:   input.Provider,
 		ProviderID: input.ProviderID,
 	}

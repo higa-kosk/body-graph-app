@@ -8,12 +8,12 @@ type User struct {
 	ID         uint      `gorm:"primaryKey" json:"id"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
-	Email      string    `gorm:"uniqueIndex;not null"`
-	Name       string
-	Provider   string  `gorm:"not null"` // "apple" or "google"
-	ProviderID string  `gorm:"uniqueIndex;not null"`
-	Height     float64 // 身長（cm）
-	Records    []Record
+	Email      string    `gorm:"uniqueIndex;not null" json:"email"`
+	Name       string    `json:"name"`
+	Provider   string    `gorm:"not null" json:"provider"`
+	ProviderID string    `gorm:"uniqueIndex;not null" json:"provider_id"`
+	Height     float64   `json:"height"` // 身長（cm）
+	Records    []Record  `json:"records,omitempty"`
 }
 
 type Record struct {

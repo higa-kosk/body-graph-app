@@ -1,9 +1,9 @@
 import { Tabs, useRouter } from 'expo-router'
 import {
 	Platform,
-	StyleSheet, 
+	StyleSheet,
 	Text,
-	TouchableOpacity, 
+	TouchableOpacity,
 	View,
 	ViewStyle,
 } from 'react-native'
@@ -14,6 +14,7 @@ import apiClient from '@/services/api'
 import { useEffect, useState } from 'react'
 import * as SecureStore from 'expo-secure-store'
 import AccountMenuModal from '@/components/AccountMenuModal'
+import UserNameModal from '@/components/UserNameModal'
 import HeightSettingModal from '@/components/HeightSettingModal'
 
 const webFrostedStyle: ViewStyle =
@@ -22,7 +23,7 @@ const webFrostedStyle: ViewStyle =
 			backgroundColor: 'rgba(11, 19, 43, 0.72)',
 			backdropFilter: 'blur(16px)',
 			WebkitBackdropFilter: 'blur(16px)',
-			} as ViewStyle)
+		} as ViewStyle)
 		: {}
 
 function FrostedHeaderBackground() {
@@ -44,27 +45,38 @@ function FrostedHeaderBackground() {
 	)
 }
 
+const generateDefaultUserName = (): string => {
+	const randomSixDigits = Math.floor(100000 + Math.random() * 900000)
+	return `user_${randomSixDigits}`
+}
+
 export default function TabLayout() {
 	const router = useRouter()
 	const [isLoggedIn, setIsLoggedIn] = useState(false)
 	const [menuVisible, setMenuVisible] = useState(false)
-	const [heightModalVisible, setHeightModalVisible] = useState(false)
 
 	// models.UserのName/Heightに対応した状態
-	const [userName, setUserName] = useState<string>('ユーザー')
+	const [userName, setUserName] = useState<string>(() => generateDefaultUserName())
+	const [nameModalVisible, setNameModalVisible] = useState(false)
 	const [height, setHeight] = useState<number | null>(null)
+	const [heightModalVisible, setHeightModalVisible] = useState(false)
 
 	const fetchUserProfile = async () => {
 		try {
 			const res = await apiClient.get('/me')
 			const user = res.data?.data ?? res.data?.user ?? res.data
-			if (user?.Name || user?.name) {
-				setUserName(user.Name ?? user.name)
+
+			const rawName = (user?.Name ?? user?.name ?? '').trim()
+			if (rawName && rawName !== 'Googleユーザー') {
+				setUserName(rawName)
+			} else {
+				setUserName((prev) => (prev.startsWith('user_') ? prev : generateDefaultUserName()))
 			}
+
 			const currentHeight = user?.Height ?? user?.height
 			if (typeof currentHeight === 'number' && currentHeight > 0) {
 				setHeight(currentHeight)
-			} 
+			}
 		} catch (error) {
 			console.log('Failed to fetch user profile:', error)
 		}
@@ -109,6 +121,24 @@ export default function TabLayout() {
 		router.replace('/login')
 	}
 
+	// 名前を設定するモーダルを開く
+	const handleOpenNameModal = () => {
+		setMenuVisible(false)
+		setNameModalVisible(true)
+	}
+
+	// 名前設定モーダルでキャンセルした時：アカウントメニューに戻る
+	const handleCancelNameModal = () => {
+		setNameModalVisible(false)
+		setMenuVisible(true)
+	}
+
+	// 保存される名前をセットする
+	const handleSavedName = (newName: string) => {
+		setUserName(newName)
+		setNameModalVisible(false)
+	}
+
 	// 「身長を設定する」モーダルを開く
 	const handleOpenHeightModal = () => {
 		setMenuVisible(false)
@@ -129,8 +159,8 @@ export default function TabLayout() {
 
 	return (
 		<>
-			<Tabs 
-				screenOptions={{ 
+			<Tabs
+				screenOptions={{
 					headerShown: true,
 					headerTransparent: true,
 					headerTitleAlign: 'center',
@@ -209,8 +239,17 @@ export default function TabLayout() {
 				userName={userName}
 				height={height}
 				onClose={() => setMenuVisible(false)}
+				onOpenNameModal={handleOpenNameModal}
 				onOpenHeightModal={handleOpenHeightModal}
 				onLogout={handleLogout}
+			/>
+
+			{/* 名前設定モーダル */}
+			<UserNameModal
+				visible={nameModalVisible}
+				currentName={userName}
+				onCancel={handleCancelNameModal}
+				onSaved={handleSavedName}
 			/>
 
 			{/* 身長設定モーダル */}

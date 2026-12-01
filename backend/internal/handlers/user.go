@@ -4,6 +4,8 @@ import (
 	"body-graph/backend/internal/database"
 	"body-graph/backend/internal/models"
 	"net/http"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -32,6 +34,58 @@ func GetMe(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"data": user})
+}
+
+// PUT /me/name： 登録する（された）名前を変更する
+func UpdateName(c *gin.Context) {
+	userIDVal, exists := c.Get("user_id")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+
+	userID, ok := userIDVal.(uint)
+	if !ok {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "invalid user id"})
+		return
+	}
+
+	var input struct {
+		Name string `json:"name"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	trimmedName := strings.TrimSpace(input.Name)
+	charCount := utf8.RuneCountInString(trimmedName)
+	if charCount == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "name is required"})
+		return
+	}
+	if charCount > 256 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "name must be 256 characters or fewer"})
+		return
+	}
+
+	var user models.User
+	if err := database.DB.First(&user, userID).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+		return
+	}
+
+	user.Name = trimmedName
+	if err := database.DB.Save(&user).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update name"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message": "name updated",
+		"name":    user.Name,
+		"data":    user,
+	})
 }
 
 // PUT /me/height: ログイン中ユーザーの身長を更新

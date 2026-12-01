@@ -14,6 +14,7 @@ interface AccountMenuModalProps {
 	userName: string
 	height: number | null
 	onClose: () => void
+	onOpenNameModal: () => void
 	onOpenHeightModal: () => void
 	onLogout: () => void
 }
@@ -23,6 +24,7 @@ export default function AccountMenuModal({
 	userName,
 	height,
 	onClose,
+	onOpenNameModal,
 	onOpenHeightModal,
 	onLogout,
 }: AccountMenuModalProps) {
@@ -36,7 +38,7 @@ export default function AccountMenuModal({
 		>
 			<TouchableWithoutFeedback onPress={onClose}>
 				<View style={styles.modalBackdrop}>
-					<TouchableWithoutFeedback onPress={() => { }}>
+					<TouchableWithoutFeedback onPress={() => {}}>
 						<View style={styles.menuCard}>
 							{/* 1. ログイン中のユーザー名 */}
 							<View style={styles.userHeader}>
@@ -50,11 +52,21 @@ export default function AccountMenuModal({
 										<Text style={styles.heightBadge}>現在の身長： {height}cm</Text>
 									)}
 								</View>
+								<TouchableOpacity onPress={onClose}>
+									<FontAwesome name='close' size={20} color='#ffffff' />
+								</TouchableOpacity>
 							</View>
 
 							<View style={styles.divider} />
 
-							{/* 2. 身長を設定する */}
+							{/* 名前を変更する */}
+							<TouchableOpacity style={styles.menuItem} onPress={onOpenNameModal}>
+								<Ionicons name='create-outline' size={20} color='#ffffff' />
+								<Text style={styles.menuItemText}>名前を変更する</Text>
+								<Ionicons name='chevron-forward' size={18} color='#8d99ae' />
+							</TouchableOpacity>
+
+							{/* 身長を設定する */}
 							<TouchableOpacity style={styles.menuItem} onPress={onOpenHeightModal}>
 								<Ionicons name='resize-outline' size={20} color='#ffffff' />
 								<Text style={styles.menuItemText}>身長を設定する</Text>
