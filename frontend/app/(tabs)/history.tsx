@@ -118,6 +118,7 @@ export default function HistoryScreen() {
 		<View style={styles.screen}>
 			{/* --- ヘッダー直下の固定期間選択 pills --- */}
 			<View
+				pointerEvents='box-none'
 				style={[styles.periodTabsWrapper, { paddingTop: topOffset + 8 }]}
 				onLayout={handlePeriodBarLayout}
 			>

@@ -161,19 +161,24 @@ export default function HomeScreen() {
 		<View style={styles.screen}>
 			{/* --- タイトル直下の期間選択 pills */}
 			<View
+				pointerEvents='box-none'
 				style={[styles.periodTabsWrapper, { paddingTop: topOffset + 8 }]}
 				onLayout={handlePeriodBarLayout}
 			>
-				<View style={[
-					styles.periodTabs, 
-					Platform.OS === 'web' ? styles.contentContainer : { marginTop: insets.top},
+				<View 
+					style={[
+						styles.periodTabs, 
+						Platform.OS === 'web' ? styles.contentContainer : { marginTop: insets.top},
 					]}
 				>
 					{PERIOD_TABS.map((tab) => (
 						<TouchableOpacity
 							key={tab.days}
 							style={[styles.periodBtn, periodDays === tab.days && styles.periodBtnActive]}
-							onPress={() => handlePeriodChange(tab.days, tab.label)}
+							onPress={() => {
+								console.log('period tab pressed:', tab.days, tab.label)
+								handlePeriodChange(tab.days, tab.label)
+							}}
 						>
 							<Text style={[styles.periodBtnText, periodDays === tab.days && styles.periodBtnTextActive]}>
 								{tab.label}
