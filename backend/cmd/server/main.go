@@ -50,7 +50,8 @@ func main() {
 		{
 			publicGroup.POST("/auth/login", handlers.SocialLogin)
 			publicGroup.POST("/auth/register", handlers.RegisterUser)
-
+			publicGroup.POST("/auth/send-code", handlers.SendAuthCode)
+			publicGroup.POST("/auth/verify-code", handlers.VerifyAuthCode)
 		}
 
 		// セキュアグループ

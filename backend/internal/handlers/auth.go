@@ -2,10 +2,13 @@ package handlers
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
+	"math/big"
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"body-graph/backend/internal/database"
 	"body-graph/backend/internal/middleware"
@@ -13,16 +16,180 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/gin-gonic/gin"
+	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm/clause"
 )
 
-// ソーシャルログインの存在確認・ログイン処理
+func normalizeEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
+}
+
+func generateSixDigitCode() (string, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%06d", n.Int64()), nil
+}
+
+func markDeviceTrustedDB(email, deviceID string) error {
+	normEmail := normalizeEmail(email)
+	trimmedDevice := strings.TrimSpace(deviceID)
+	if normEmail == "" || trimmedDevice == "" {
+		return nil
+	}
+
+	record := models.TrustedDevice{
+		Email:    normEmail,
+		DeviceID: trimmedDevice,
+	}
+
+	return database.DB.
+		Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "email"}, {Name: "device_id"}},
+			DoUpdates: clause.AssignmentColumns([]string{"updated_at"}),
+		}).
+		Create(&record).Error
+}
+
+func isDeviceTrustedDB(email, deviceID string) bool {
+	normEmail := normalizeEmail(email)
+	trimmedDevice := strings.TrimSpace(deviceID)
+	if normEmail == "" || trimmedDevice == "" {
+		return false
+	}
+
+	var count int64
+	err := database.DB.Model(&models.TrustedDevice{}).
+		Where("email = ? AND device_id = ?", normEmail, trimmedDevice).
+		Count(&count).Error
+	if err != nil {
+		return false
+	}
+	return count > 0
+}
+
+// メールアドレス宛に認証コード（OTP）を送信する処理
+func SendAuthCode(c *gin.Context) {
+	var input struct {
+		Email    string `json:"email" binding:"required,email"`
+		DeviceID string `json:"device_id"`
+	}
+
+	if err := c.ShouldBindJSON(&input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	email := normalizeEmail(input.Email)
+
+	// 既に信頼済み端末としてDB登録されている場合はコード送信不要を返す
+	if input.DeviceID != "" && isDeviceTrustedDB(email, input.DeviceID) {
+		c.JSON(http.StatusOK, gin.H{
+			"status":       "trusted_device",
+			"requires_otp": false,
+			"message":      "Trusted device. OTP verification skipped.",
+		})
+		return
+	}
+
+	code, err := generateSixDigitCode()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate verification code"})
+		return
+	}
+
+	expiresAt := time.Now().Add(10 * time.Minute)
+	otpRecord := models.AuthOTP{
+		Email:     email,
+		Code:      code,
+		ExpiresAt: expiresAt,
+	}
+
+	err = database.DB.
+		Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "email"}},
+			DoUpdates: clause.AssignmentColumns([]string{"code", "expires_at", "updated_at"}),
+		}).
+		Create(&otpRecord).Error
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save verification code"})
+		return
+	}
+
+	// TODO: 本番環境ではメール送信サービス（SES/SendGrid/SMTP等）経由で送信する
+	fmt.Printf("Auth OTP for %s: %s (valid for 10m)\n", email, code)
+
+	c.JSON(http.StatusOK, gin.H{
+		"status":       "code_sent",
+		"requires_otp": true,
+		"message":      "Verification code sent.",
+	})
+}
+
+// 認証コード（OTP）を検証し、必要に応じて端末を信頼済みとしてDB登録する処理
+func VerifyAuthCode(c *gin.Context) {
+	var input struct {
+		Email       string `json:"email" binding:"required,email"`
+		Code        string `json:"code" binding:"required"`
+		DeviceID    string `json:"device_id"`
+		TrustDevice bool   `json:"trust_device"`
+	}
+
+	if err := c.ShouldBindJSON(&input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	email := normalizeEmail(input.Email)
+	code := strings.TrimSpace(input.Code)
+
+	var otpRecord models.AuthOTP
+	if err := database.DB.Where("email = ?", email).First(&otpRecord).Error; err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "verification code not found"})
+		return
+	}
+
+	if time.Now().After(otpRecord.ExpiresAt) {
+		database.DB.Where("email = ?", email).Delete(&models.AuthOTP{})
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "verification code expired"})
+		return
+	}
+
+	if otpRecord.Code != code {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid verification code"})
+		return
+	}
+
+	if err := database.DB.Where("email = ?", email).Delete(&models.AuthOTP{}).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to consume verification code"})
+		return
+	}
+
+	if input.TrustDevice && input.DeviceID != "" {
+		if err := markDeviceTrustedDB(email, input.DeviceID); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save trusted device"})
+			return
+		}
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"status":         "verified",
+		"device_trusted": input.TrustDevice,
+	})
+}
+
+// ソーシャルログイン／メールログインの存在確認・ログイン処理
 func SocialLogin(c *gin.Context) {
 	var input struct {
-		Provider   string `json:"provider" binding:"required"` // "apple" or "google"
-		ProviderID string `json:"provider_id"`                 // プロバイダ固有のID
-		Email      string `json:"email"`
-		Name       string `json:"name"`
-		IDToken    string `json:"id_token"` // フロントからid_tokenを受け取るフィールドを追加
+		Provider    string `json:"provider" binding:"required"` // "apple" or "google"
+		ProviderID  string `json:"provider_id"`                 // プロバイダ固有のID
+		Email       string `json:"email"`
+		Name        string `json:"name"`
+		Password    string `json:"password"`
+		IDToken     string `json:"id_token"` // フロントからid_tokenを受け取るフィールドを追加
+		TrustDevice bool   `json:"trust_device"`
+		DeviceID    string `json:"device_id"`
 	}
 
 	if err := c.ShouldBindJSON(&input); err != nil {
@@ -41,6 +208,23 @@ func SocialLogin(c *gin.Context) {
 		input.ProviderID = sub
 		if verifiedEmail != "" {
 			input.Email = verifiedEmail
+		}
+	}
+
+	// メール認証の場合、メールアドレスを正規化してProviderIDにも利用
+	if input.Provider == "email" {
+		normalized := normalizeEmail(input.Email)
+		if normalized == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "email is required"})
+			return
+		}
+		if len(input.Password) < 8 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "password must be at least 8 characters"})
+			return
+		}
+		input.Email = normalized
+		if input.ProviderID == "" {
+			input.ProviderID = normalized
 		}
 	}
 
@@ -63,6 +247,21 @@ func SocialLogin(c *gin.Context) {
 		return
 	}
 
+	// メール認証の既存ユーザーならパスワード照合を行う
+	if input.Provider == "email" {
+		if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(input.Password)); err != nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid email or password"})
+			return
+		}
+	}
+
+	if input.TrustDevice && input.DeviceID != "" {
+		if err := markDeviceTrustedDB(user.Email, input.DeviceID); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save trusted device"})
+			return
+		}
+	}
+
 	// 【既存ユーザーの場合】：ログイン成功（JWTを返却）
 	token, err := middleware.GenerateToken(user.ID)
 	if err != nil {
@@ -79,11 +278,14 @@ func SocialLogin(c *gin.Context) {
 // 新規登録確認画面で「登録する」が押された時の処理
 func RegisterUser(c *gin.Context) {
 	var input struct {
-		Provider   string `json:"provider" binding:"required"`
-		ProviderID string `json:"provider_id"`
-		Email      string `json:"email"`
-		Name       string `json:"name"`
-		IDToken    string `json:"id_token"` // フロントからid_tokenを受け取るフィールドを追加
+		Provider    string `json:"provider" binding:"required"`
+		ProviderID  string `json:"provider_id"`
+		Email       string `json:"email"`
+		Name        string `json:"name"`
+		Password    string `json:"password"`
+		IDToken     string `json:"id_token"` // フロントからid_tokenを受け取るフィールドを追加
+		TrustDevice bool   `json:"trust_device"`
+		DeviceID    string `json:"device_id"`
 	}
 
 	if err := c.ShouldBindJSON(&input); err != nil {
@@ -106,6 +308,23 @@ func RegisterUser(c *gin.Context) {
 		}
 	}
 
+	// メール認証の場合、メールアドレスを正規化してProviderIDにも利用
+	if input.Provider == "email" {
+		normalized := normalizeEmail(input.Email)
+		if normalized == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "email is required"})
+			return
+		}
+		if len(input.Password) < 8 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "password must be at least 8 characters"})
+			return
+		}
+		input.Email = normalized
+		if input.ProviderID == "" {
+			input.ProviderID = normalized
+		}
+	}
+
 	// 最低限のデータが揃っているか確認
 	if input.ProviderID == "" || input.Email == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "provider_id and email are required"})
@@ -115,7 +334,7 @@ func RegisterUser(c *gin.Context) {
 	// 念の為重複チェック
 	var existingUser models.User
 	if database.DB.Where("provider_id = ?", input.ProviderID).First(&existingUser).Error == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "user already exists"})
+		c.JSON(http.StatusConflict, gin.H{"error": "user already exists"})
 		return
 	}
 
@@ -127,9 +346,26 @@ func RegisterUser(c *gin.Context) {
 		ProviderID: input.ProviderID,
 	}
 
+	// パスワードが渡された場合はbcryptでハッシュ化して保存
+	if input.Password != "" {
+		hashed, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to hash password"})
+			return
+		}
+		newUser.PasswordHash = string(hashed)
+	}
+
 	if err := database.DB.Create(&newUser).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create user"})
 		return
+	}
+
+	if input.TrustDevice && input.DeviceID != "" {
+		if err := markDeviceTrustedDB(newUser.Email, input.DeviceID); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save trusted device"})
+			return
+		}
 	}
 
 	// 登録完了後にJWTを発行してログイン状態にする

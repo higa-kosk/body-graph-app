@@ -30,7 +30,12 @@ func ConnectDB() {
 	}
 
 	// 自動マイグレーション
-	err = DB.AutoMigrate(&models.User{}, &models.Record{})
+	err = DB.AutoMigrate(
+		&models.User{},
+		&models.AuthOTP{},
+		&models.TrustedDevice{},
+		&models.Record{},
+	)
 	if err != nil {
 		log.Fatal("Failed to migrate database: ", err)
 	}
