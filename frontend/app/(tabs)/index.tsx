@@ -17,6 +17,7 @@ import apiClient from '@/services/api'
 import DualAxisChart from '@/components/DualAxisChart'
 import BodyCompositionPieChart from '@/components/BodyCompositionPieChart'
 import { FontAwesome } from '@expo/vector-icons'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 const PERIOD_TABS = [
 	{ days: 7, label: '1週間' },
@@ -42,6 +43,7 @@ export default function HomeScreen() {
 		rawHeaderHeight = 0
 	}
 	const topOffset = Math.min(getSafeHeaderHeight(rawHeaderHeight), 58)
+	const insets = useSafeAreaInsets()
 
 	const [records, setRecords] = useState<any[]>([])
 	const [isInitialLoading, setIsInitialLoading] = useState(true)
@@ -162,7 +164,11 @@ export default function HomeScreen() {
 				style={[styles.periodTabsWrapper, { paddingTop: topOffset + 8 }]}
 				onLayout={handlePeriodBarLayout}
 			>
-				<View style={[styles.periodTabs, styles.contentContainer]}>
+				<View style={[
+					styles.periodTabs, 
+					Platform.OS === 'web' ? styles.contentContainer : { marginTop: insets.top},
+					]}
+				>
 					{PERIOD_TABS.map((tab) => (
 						<TouchableOpacity
 							key={tab.days}
