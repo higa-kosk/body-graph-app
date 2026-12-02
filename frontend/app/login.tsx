@@ -1,14 +1,14 @@
 import React, { useState } from 'react'
-import { 
-	ActivityIndicator, 
-	Alert, 
-	Modal, 
+import {
+	ActivityIndicator,
+	Alert,
+	Modal,
 	Platform,
-	StyleSheet, 
-	Text, 
+	StyleSheet,
+	Text,
 	TextInput,
 	TouchableOpacity,
-	View,  
+	View,
 } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
@@ -40,6 +40,10 @@ export default function LoginScreen() {
 			prompt: 'select_account',
 		}
 	})
+	if (request?.url) {
+	const urlObj = new URL(request.url)
+	console.log('query redirect_uri:', urlObj.searchParams.get('redirect_uri'))
+}
 
 	// トークン後損五、ポップアップのクローズ完了を待ってからメインタブへ遷移
 	const navigateToMainTab = async (token: string) => {
@@ -190,7 +194,7 @@ export default function LoginScreen() {
 				>
 					<Text style={styles.buttonText}>Googleでログイン</Text>
 				</TouchableOpacity>
-				
+
 				{/* Appleログインボタン（モック） */}
 				<TouchableOpacity
 					style={[styles.appleButton, showOverlay && styles.disabledButton]}
