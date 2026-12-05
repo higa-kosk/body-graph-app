@@ -148,25 +148,24 @@ export default function LoginScreen() {
 	}
 
 	// ログイン（存在確認）またはモック完了の共通処理
-	const executeLoginOrMock = async (payload:AuthPayload) => {
-		if (payload.trust_device && payload.email) {
-			saveTrustedDevice(payload.email, true)
-		}
-
-		if (IS_MOCK_AUTH) {
-			await new Promise((resolve) => setTimeout(resolve, 300))
-			await navigateToMainTab(`mock_jwt_token_${payload.provider}_${Date.now()}`)
-			return
-		}
-
+	const executeLogin = async (payload:AuthPayload) => {
 		const response = await apiClient.post('/auth/login', payload)
 		const data = response.data
 
 		if (data.status == 'needs_registration') {
 			openRegistrationModal(payload)
-		} else {
-			await navigateToMainTab(data.token)
+			return
 		}
+
+		if (!data.token) {
+			throw new Error('JWT token was not returned from /auth/login')
+		}
+
+		if (payload.trust_device && payload.email) {
+			saveTrustedDevice(payload.email, true)
+		}
+
+		await navigateToMainTab(data.token)
 	}
 
 	// Googleログインボタンが押された時
@@ -177,11 +176,12 @@ export default function LoginScreen() {
 			setLoading(true)
 
 			if (IS_MOCK_AUTH) {
-				await executeLoginOrMock({
+				await executeLogin({
 					provider: 'google',
-					provider_id: `mock_google_${Math.floor(100000 + Math.random() * 900000)}`,
+					provider_id: 'mock_google_user_000001',
 					email: 'google.mock@example.com',
 					name: 'Googleモックユーザー',
+					device_id: getDeviceId(),
 				})
 				return
 			}
@@ -197,7 +197,7 @@ export default function LoginScreen() {
 					throw new Error('ID Token not found from Google response')
 				}
 
-				await executeLoginOrMock({
+				await executeLogin({
 					provider: 'google',
 					provider_id: '',
 					email: '',
@@ -227,9 +227,10 @@ export default function LoginScreen() {
 			const payload: AuthPayload = IS_MOCK_AUTH
 				? {
 					provider: 'apple',
-					provider_id: `mock_apple_user_${Math.floor(100000 + Math.random() * 900000)}`,
+					provider_id: 'mock_apple_user_000001',
 					email: 'apple.user@example.com',
 					name: 'Appleモックユーザー',
+					device_id: getDeviceId(),
 				}
 				: {
 					provider: 'apple',
@@ -238,7 +239,7 @@ export default function LoginScreen() {
 					name: '',
 					device_id: getDeviceId(),
 				}
-			await executeLoginOrMock(payload)
+			await executeLogin(payload)
 		} catch (error: any) {
 			console.error('Apple Login error:', error)
 			Alert.alert('ログイン失敗', '認証に失敗しました。時間をおいて再度お試しください。')
@@ -285,7 +286,7 @@ export default function LoginScreen() {
 			setLoading(true)
 
 			if (isTrustedDevice(trimmedEmail)) {
-				await executeLoginOrMock(payload)
+				await executeLogin(payload)
 				return
 			}
 
@@ -330,10 +331,11 @@ export default function LoginScreen() {
 					email: pendingEmailPayload.email,
 					device_id: pendingEmailPayload.device_id,
 					code,
+					trust_device: pendingEmailPayload.trust_device,
 				})
 			}
 
-			await executeLoginOrMock(pendingEmailPayload)
+			await executeLogin(pendingEmailPayload)
 			setPendingEmailPayload(null)
 		} catch (error: any) {
 			console.error('OTP verify error:', error)
@@ -361,19 +363,21 @@ export default function LoginScreen() {
 				device_id: pendingUserData.device_id || getDeviceId(),
 			}
 
-			if (IS_MOCK_AUTH) {
-				await new Promise((resolve) => setTimeout(resolve, 300))
-				await navigateToMainTab(`mock_registered_jwt_${Date.now()}`)
-				return
-			}
-
 			const response = await apiClient.post('/auth/register', registerPayload)
 			const data = response.data
 
-			if (data.token) {
-				await navigateToMainTab(data.token)
+			if (!data.token) {
+				throw new Error('JWT token was not returned.')
 			}
+
+			if (registerPayload.trust_device && registerPayload.email) {
+				saveTrustedDevice(registerPayload.email, true)
+			}
+			
+			await navigateToMainTab(data.token)
+
 		} catch (error: any) {
+			console.error('Register error:', error)
 			Alert.alert('エラー', '新規登録処理に失敗しました')
 			setLoading(false)
 			setIsNavigating(false)

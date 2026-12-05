@@ -48,9 +48,6 @@
         "asyncRoutes": {
           "web": true
         }
-      },
-      "eas": {
-        "projectId": "d2c5d97d-2587-48cb-905b-6e4cecb8dd3c"
       }
     },
     "owner": "higakosk"
