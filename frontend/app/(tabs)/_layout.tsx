@@ -38,7 +38,7 @@ function FrostedHeaderBackground() {
 			<View
 				style={[
 					StyleSheet.absoluteFill,
-					{ backgroundColor: 'rgba(11, 19, 43, 0.7)' },
+					{ backgroundColor: 'rgba(11, 19, 43, 0.5)' },
 				]}
 			/>
 		</View>

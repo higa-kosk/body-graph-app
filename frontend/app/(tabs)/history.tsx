@@ -39,6 +39,7 @@ const getSafeHeaderHeight = (rawHeight: number): number => {
 }
 
 export default function HistoryScreen() {
+
 	let rawHeaderHeight = 0
 	try {
 		rawHeaderHeight = useHeaderHeight()
@@ -144,6 +145,11 @@ export default function HistoryScreen() {
 			<FlatList
 				data={records}
 				style={styles.scroll}
+				
+				contentContainerStyle={[
+					styles.scrollContent,
+					{ paddingTop: contentTopPadding },
+				]}
 				keyExtractor={(item, index) => item?.id ? item.id.toString() : index.toString()}
 				renderItem={({ item }) => (
 					<View style={[styles.card, styles.contentContainer]}>
@@ -165,10 +171,6 @@ export default function HistoryScreen() {
 						</View>
 					</View>
 				)}
-				contentContainerStyle={[
-					styles.scrollContent,
-					{ paddingTop: contentTopPadding },
-				]}
 				ListEmptyComponent={
 					<Text style={styles.emptyText}>{periodLabel}の記録はありません</Text>
 				}

@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react'
+import React, { type ComponentRef, useEffect, useRef, useState } from 'react'
 import {
 	ActivityIndicator,
 	Alert,
+	Keyboard,
+	KeyboardEvent,
 	LayoutChangeEvent,
 	Platform,
 	ScrollView,
@@ -16,8 +18,12 @@ import { AxiosError } from 'axios'
 import apiClient from '@/services/api'
 import DualAxisChart from '@/components/DualAxisChart'
 import BodyCompositionPieChart from '@/components/BodyCompositionPieChart'
-import { FontAwesome } from '@expo/vector-icons'
+import { FontAwesome, Ionicons } from '@expo/vector-icons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+
+type FieldKey = 'weight' | 'bodyFat' | 'steps'
+
+const KEYBOARD_BAR_OFFSET = -80
 
 const PERIOD_TABS = [
 	{ days: 7, label: '1週間' },
@@ -35,7 +41,6 @@ const getSafeHeaderHeight = (rawHeight: number): number => {
 }
 
 export default function HomeScreen() {
-
 	let rawHeaderHeight = 0
 	try {
 		rawHeaderHeight = useHeaderHeight()
@@ -45,16 +50,125 @@ export default function HomeScreen() {
 	const topOffset = Math.min(getSafeHeaderHeight(rawHeaderHeight), 58)
 	const insets = useSafeAreaInsets()
 
+	const scrollViewRef = useRef<ComponentRef<typeof ScrollView>>(null)
+	const inputYMapRef = useRef<Record<FieldKey, number>>({
+		weight: 0,
+		bodyFat: 0,
+		steps: 0,
+	})
+	const formCardRef = useRef<ComponentRef<typeof View>>(null)
+	const formCardYRef = useRef(0)
+
+	const weightInputRef = useRef<ComponentRef<typeof TextInput>>(null)
+	const bodyFatInputRef = useRef<ComponentRef<typeof TextInput>>(null)
+	const stepsInputRef = useRef<ComponentRef<typeof TextInput>>(null)
+
 	const [records, setRecords] = useState<any[]>([])
 	const [isInitialLoading, setIsInitialLoading] = useState(true)
 	const [weight, setWeight] = useState('')
 	const [bodyFat, setBodyFat] = useState('')
 	const [steps, setSteps] = useState('')
 
+	const [keyboardHeight, setKeyboardHeight] = useState(0)
+	const [activeField, setActiveField] = useState<FieldKey | null>(null)
+
 	// 表示する期間の状態保持
 	const [periodDays, setPeriodDays] = useState(7)
 	const [periodLabel, setPeriodLabel] = useState('1週間')
 	const [periodBarHeight, setPeriodBarHeight] = useState(0)
+
+	// キーボード高さ監視と自動スクロール
+	useEffect(() => {
+		if (Platform.OS === 'web') return
+
+		const handleKeyboardShow = (event: KeyboardEvent) => {
+			setKeyboardHeight(event.endCoordinates?.height || 0)
+			setTimeout(() => {
+				scrollViewRef.current?.scrollToEnd({ animated: true })
+			}, 120)
+		}
+
+		const handleKeyboardHide = () => {
+			setKeyboardHeight(0)
+			setActiveField(null)
+		}
+
+		const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow'
+		const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide'
+
+		const showSub = Keyboard.addListener(showEvent, handleKeyboardShow)
+		const hideSub = Keyboard.addListener(hideEvent, handleKeyboardHide)
+
+		return () => {
+			showSub.remove()
+			hideSub.remove()
+		}
+	}, [])
+
+	const getInputRef = (field: FieldKey) => {
+		if (field === 'weight') return weightInputRef.current
+		if (field === 'bodyFat') return bodyFatInputRef.current
+		return stepsInputRef.current
+	}
+
+	// 入力欄がヘッダー・期間タブの下に見えやすい位置へ収まる様スクロール
+	const scrollToInputArea = (field?: FieldKey) => {
+		const targetField = field ?? activeField
+		if (!targetField || !scrollViewRef.current) return
+
+		setTimeout(() => {
+			// formCardのy+各inputの相対y（formCard内でのy）
+			const targetYInScroll = formCardYRef.current + inputYMapRef.current[targetField]
+			const desiredTop = contentTopPadding + 16
+			const extraOffset = targetField === 'bodyFat' ? 20 : targetField === 'steps' ? 40 : 0
+			const nextScrollY = Math.max(0, targetYInScroll - desiredTop + extraOffset)
+
+			console.log('【scrollToInputArea】', {
+				field: targetField,
+				formCardY: formCardYRef.current,
+				inputY: inputYMapRef.current[targetField],
+				contentTopPadding,
+				nextScrollY,
+			})
+
+			scrollViewRef.current?.scrollTo({ y: nextScrollY, animated: true })
+		}, 180)
+	}
+
+	const focusField = (field: FieldKey) => {
+		setActiveField(field)
+		if (field === 'weight') {
+			weightInputRef.current?.focus()
+		} else if (field === 'bodyFat') {
+			bodyFatInputRef.current?.focus()
+		} else {
+			stepsInputRef.current?.focus()
+		}
+		scrollToInputArea()
+	}
+
+	const handlePrevField = () => {
+		if (activeField === 'steps') {
+			focusField('bodyFat')
+		} else if (activeField === 'bodyFat') {
+			focusField('weight')
+		}
+	}
+
+	const handleNextField = () => {
+		if (activeField === 'weight') {
+			focusField('bodyFat')
+		} else if (activeField === 'bodyFat') {
+			focusField('steps')
+		} else {
+			Keyboard.dismiss()
+		}
+	}
+
+	const handleCompleteInput = () => {
+		setActiveField(null)
+		Keyboard.dismiss()
+	}
 
 	// 期間指定で記録データを取得する関数
 	const fetchRecords = async (days: number) => {
@@ -107,6 +221,9 @@ export default function HomeScreen() {
 		}
 	}
 
+	const contentTopPadding = periodBarHeight > 0 ? periodBarHeight + 8 : topOffset + 56
+	const scrollBottomPadding = keyboardHeight > 0 ? keyboardHeight + 56 : 32
+
 	// データを新規に記録・保存する関数
 	const handleSaveRecord = async () => {
 		if (!weight) {
@@ -115,6 +232,7 @@ export default function HomeScreen() {
 		}
 
 		try {
+			handleCompleteInput()
 			const payload = {
 				recorded_at: new Date().toISOString(),
 				weight: parseFloat(weight),
@@ -145,7 +263,8 @@ export default function HomeScreen() {
 	const avgBodyFatNum = bodyFats.length > 0 ? bodyFats.reduce((a, b) => a + b, 0) / bodyFats.length : 0
 	const avgWeightDisplay = weights.length > 0 ? avgWeightNum.toFixed(1) : '-'
 
-	const contentTopPadding = periodBarHeight > 0 ? periodBarHeight + 8 : topOffset + 56
+	const canGoPrev = activeField === 'bodyFat' || activeField === 'steps'
+	const canGoNext = activeField === 'weight' || activeField === 'bodyFat'
 
 	if (isInitialLoading) {
 		return (
@@ -168,7 +287,7 @@ export default function HomeScreen() {
 				<View 
 					style={[
 						styles.periodTabs, 
-						Platform.OS === 'web' ? styles.contentContainer : { marginTop: insets.top},
+						Platform.OS === 'web' ? styles.contentContainer : { marginTop: insets.top },
 					]}
 				>
 					{PERIOD_TABS.map((tab) => (
@@ -176,7 +295,6 @@ export default function HomeScreen() {
 							key={tab.days}
 							style={[styles.periodBtn, periodDays === tab.days && styles.periodBtnActive]}
 							onPress={() => {
-								console.log('period tab pressed:', tab.days, tab.label)
 								handlePeriodChange(tab.days, tab.label)
 							}}
 						>
@@ -189,11 +307,14 @@ export default function HomeScreen() {
 			</View>
 
 			<ScrollView
+				ref={scrollViewRef}
 				style={styles.scroll}
 				contentContainerStyle={[
 					styles.scrollContent,
-					{ paddingTop: contentTopPadding },
+					{ paddingTop: contentTopPadding, paddingBottom: scrollBottomPadding },
 				]}
+				keyboardShouldPersistTaps='handled'
+				showsVerticalScrollIndicator={false}
 			>
 				{/* --- 1. 折れ線グラフカード --- */}
 				<View style={[styles.card, styles.contentContainer]}>
@@ -221,30 +342,65 @@ export default function HomeScreen() {
 				</View>
 
 				{/* --- 3. データ入力フォーム */}
-				<View style={[styles.formCard, styles.contentContainer]}>
-					<Text style={styles.formTitle}><FontAwesome name='pencil-square' size={16} color='#ffd166' /> 本日の記録を追加</Text>
+				<View 
+					ref={formCardRef}
+					style={[styles.formCard, styles.contentContainer]}
+					onLayout={(e) => {
+						formCardYRef.current = e.nativeEvent.layout.y
+					}}
+				>
+					<Text style={styles.formTitle}>
+						<FontAwesome name='pencil-square' size={16} color='#ffd166' /> 本日の記録を追加
+					</Text>
 					<TextInput
+						ref={weightInputRef}
 						style={styles.input}
+						onLayout={(e) => {
+							inputYMapRef.current.weight = e.nativeEvent.layout.y
+						}}
 						placeholder='体重（kg） 例： 54.2'
 						keyboardType='numeric'
 						value={weight}
 						onChangeText={setWeight}
+						onFocus={() => {
+							setActiveField('weight')
+							scrollToInputArea()
+						}}
+						onSubmitEditing={() => focusField('bodyFat')}
 						placeholderTextColor='#a0a0a0'
 					/>
 					<TextInput
+						ref={bodyFatInputRef}
 						style={styles.input}
+						onLayout={(e) => {
+							inputYMapRef.current.weight = e.nativeEvent.layout.y
+						}}
 						placeholder='体脂肪率（%） 例： 18.0'
 						keyboardType='numeric'
 						value={bodyFat}
 						onChangeText={setBodyFat}
+						onFocus={() => {
+							setActiveField('bodyFat')
+							scrollToInputArea()
+						}}
+						onSubmitEditing={() => focusField('steps')}
 						placeholderTextColor='#a0a0a0'
 					/>
 					<TextInput
+						ref={stepsInputRef}
 						style={styles.input}
+						onLayout={(e) => {
+							inputYMapRef.current.weight = e.nativeEvent.layout.y
+						}}
 						placeholder='歩数 例： 7500'
 						keyboardType='numeric'
 						value={steps}
 						onChangeText={setSteps}
+						onFocus={() => {
+							setActiveField('steps')
+							scrollToInputArea()
+						}}
+						onSubmitEditing={handleCompleteInput}
 						placeholderTextColor='#a0a0a0'
 					/>
 
@@ -253,6 +409,52 @@ export default function HomeScreen() {
 					</TouchableOpacity>
 				</View>
 			</ScrollView>
+
+			{/* 画面基準でキーボード直上にピタッと合わせるバー（^ / v / ✓） */}
+			{Platform.OS !== 'web' && keyboardHeight > 0 && (
+				<View 
+					style={[
+							styles.keyboardToolbar, 
+							{ bottom: Math.max(0, keyboardHeight + KEYBOARD_BAR_OFFSET) },
+						]}
+				>
+					<View style={styles.navArrows}>
+						<TouchableOpacity
+							style={styles.arrowBtn} 
+							onPress={handlePrevField}
+							disabled={!canGoPrev}
+							accessibilityLabel='前の項目へ'
+							>
+								<Ionicons
+									name='chevron-up'
+									size={20}
+									color={canGoPrev ? '#e6edf3' : 'rgba(230, 237, 243, 0.28)'} 
+								/>
+						</TouchableOpacity>
+
+						<TouchableOpacity
+							style={styles.arrowBtn}
+							onPress={handleNextField}
+							disabled={!canGoNext}
+							accessibilityLabel='次の項目へ'
+						>
+							<Ionicons 
+								name='chevron-down' 
+								size={20} 
+								color={canGoNext ? '#e6edf3' : 'rgba(230, 237, 243, 0.28)'} 
+							/>
+						</TouchableOpacity>
+					</View>
+
+					<TouchableOpacity
+						style={styles.doneCheckBtn}
+						onPress={handleCompleteInput}
+						accessibilityLabel='入力完了'
+					>
+						<Ionicons name='checkmark' size={22} color='#e6edf3' />
+					</TouchableOpacity>
+				</View>
+			)}
 		</View>
 	)
 }
@@ -398,5 +600,30 @@ const styles = StyleSheet.create({
 		color: '#e0fbfc',
 		fontSize: 14,
 		fontWeight: '600',
+	},
+	keyboardToolbar: {
+		position: 'absolute',
+		left: 0,
+		right: 0,
+		height: 44,
+		backgroundColor: '#161f38',
+		borderTopWidth: StyleSheet.hairlineWidth,
+		borderTopColor: 'rgba(255, 255, 255, 0.16)',
+		flexDirection: 'row',
+		alignItems: 'center',
+		justifyContent: 'space-between',
+		paddingHorizontal: 14,
+		zIndex: 200,
+	},
+	navArrows: {
+		flexDirection: 'row',
+		alignItems: 'center',
+		gap: 14,
+	},
+	arrowBtn: {
+		padding: 6,
+	},
+	doneCheckBtn: {
+		padding: 6,
 	},
 })
