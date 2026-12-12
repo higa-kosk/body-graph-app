@@ -83,13 +83,14 @@ func loadEnv() {
 		env = "development"
 	}
 
-	var filename string
+	// 本番環境では.envファイルを読まず、システム環境変数をそのまま使う
 	if env == "production" {
-		filename = ".env.production"
-	} else {
-		filename = ".env.development"
+		log.Println("Running in production mode: using system environment variables")
+		return
 	}
 
+	// ローカル開発時のみ.env.developmentを読み込む
+	filename := "../.env.development"
 	// 指定したファイルを読み込む（ファイルが存在しない場合は警告をお出すかフォールバック）
 	err := godotenv.Load(filename)
 	if err != nil {

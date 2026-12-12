@@ -123,14 +123,6 @@ export default function HomeScreen() {
 			const extraOffset = targetField === 'bodyFat' ? 20 : targetField === 'steps' ? 40 : 0
 			const nextScrollY = Math.max(0, targetYInScroll - desiredTop + extraOffset)
 
-			console.log('【scrollToInputArea】', {
-				field: targetField,
-				formCardY: formCardYRef.current,
-				inputY: inputYMapRef.current[targetField],
-				contentTopPadding,
-				nextScrollY,
-			})
-
 			scrollViewRef.current?.scrollTo({ y: nextScrollY, animated: true })
 		}, 180)
 	}

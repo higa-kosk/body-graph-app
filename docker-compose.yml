@@ -1,0 +1,59 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: bodygraph-db
+    restart: unless-stopped
+    command: postgres -c shared_buffers=128MB -c max_connections=40
+    mem_limit: 256m
+    environment:
+      POSTGRES_DB: ${DB_NAME:-bodygraph}
+      POSTGRES_USER: ${DB_USER:-bodygraph}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      TZ: Asia/Tokyo
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-bodygraph} -d ${DB_NAME:-bodygraph}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - internal
+    
+  backend:
+    image: ${BACKEND_IMAGE:-ghcr.io/higa-kosk/body-graph-backend:latest}
+    pull_policy: always
+    container_name: bodygraph-backend
+    restart: unless-stopped
+    mem_limit: 128m
+    env_file:
+      - ./.env.production
+    environment:
+      APP_ENV: production
+      PORT: "8080"
+      DB_HOST: db
+      DB_PORT: "5432"
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - internal
+
+volumes:
+  pgdata:
+
+networks:
+  internal:
+    driver: bridge
