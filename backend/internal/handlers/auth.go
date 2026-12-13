@@ -69,6 +69,9 @@ func isDeviceTrustedDB(email, deviceID string) bool {
 	return count > 0
 }
 
+// SendAuthCodeとVerifyAuthCodeで使用する、試行回数の最大値
+const maxOTPAttempts = 5
+
 // メールアドレス宛に認証コード（OTP）を送信する処理
 func SendAuthCode(c *gin.Context) {
 	var input struct {
@@ -103,13 +106,14 @@ func SendAuthCode(c *gin.Context) {
 	otpRecord := models.AuthOTP{
 		Email:     email,
 		Code:      code,
+		Attempts:  0,
 		ExpiresAt: expiresAt,
 	}
 
 	err = database.DB.
 		Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "email"}},
-			DoUpdates: clause.AssignmentColumns([]string{"code", "expires_at", "updated_at"}),
+			DoUpdates: clause.AssignmentColumns([]string{"code", "attempts", "expires_at", "updated_at"}),
 		}).
 		Create(&otpRecord).Error
 	if err != nil {
@@ -118,7 +122,10 @@ func SendAuthCode(c *gin.Context) {
 	}
 
 	// TODO: 本番環境ではメール送信サービス（SES/SendGrid/SMTP等）経由で送信する
-	fmt.Printf("Auth OTP for %s: %s (valid for 10m)\n", email, code)
+	// 本番ログにOTPコードが残らない様、開発環境のみ出力する
+	if os.Getenv("APP_ENV") != "production" {
+		fmt.Printf("Auth OTP for %s: %s (valid for 10m)\n", email, code)
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"status":       "code_sent",
@@ -157,6 +164,23 @@ func VerifyAuthCode(c *gin.Context) {
 	}
 
 	if otpRecord.Code != code {
+		nextAttempts := otpRecord.Attempts + 1
+		if nextAttempts >= maxOTPAttempts {
+			if err := database.DB.Where("email = ?", email).Delete(&models.AuthOTP{}).Error; err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to clear verification code"})
+				return
+			}
+			c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many invalid verification attempts"})
+			return
+		}
+
+		if err := database.DB.Model(&models.AuthOTP{}).
+			Where("email = ?", email).
+			Update("attempts", nextAttempts).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update verification attempts"})
+			return
+		}
+
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid verification code"})
 		return
 	}
@@ -205,6 +229,20 @@ func SocialLogin(c *gin.Context) {
 			return
 		}
 		// 改ざんを防ぐ為、検証済みのsub（Googleのユーザー一意ID）とメールアドレスを使用
+		input.ProviderID = sub
+		if verifiedEmail != "" {
+			input.Email = verifiedEmail
+		}
+	}
+
+	// 続：Appleの場合
+	if input.Provider == "apple" && input.IDToken != "" {
+		sub, verifiedEmail, err := verifyAppleToken(c.Request.Context(), input.IDToken)
+		if err != nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid apple id token"})
+			return
+		}
+		// 改ざんを防ぐ為、検証済みのsub（Appleのユーザー一意ID）をProviderIDとして採用
 		input.ProviderID = sub
 		if verifiedEmail != "" {
 			input.Email = verifiedEmail
@@ -294,8 +332,15 @@ func RegisterUser(c *gin.Context) {
 		return
 	}
 
+	// 各ログインのproviderに依る処理
+	switch input.Provider {
+
 	// Googleログインの場合、バックエンドでIDトークンを検証してProviderIDとEmailを確定させる
-	if input.Provider == "google" && input.IDToken != "" {
+	case "google":
+		if input.IDToken != "" {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "google id token is required"})
+			return
+		}
 		sub, verifiedEmail, err := verifyGoogleToken(c.Request.Context(), input.IDToken)
 		if err != nil {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid google id token"})
@@ -306,10 +351,26 @@ func RegisterUser(c *gin.Context) {
 		if verifiedEmail != "" {
 			input.Email = verifiedEmail
 		}
-	}
+
+	// 続：Appleの場合
+	case "apple":
+		if input.IDToken != "" {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "apple id token is required"})
+			return
+		}
+		sub, verifiedEmail, err := verifyAppleToken(c.Request.Context(), input.IDToken)
+		if err != nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid apple id token"})
+			return
+		}
+		// 改ざんを防ぐ為、検証済みのsub（Appleのユーザー一意ID）をProviderIDとして採用
+		input.ProviderID = sub
+		if verifiedEmail != "" {
+			input.Email = verifiedEmail
+		}
 
 	// メール認証の場合、メールアドレスを正規化してProviderIDにも利用
-	if input.Provider == "email" {
+	case "email":
 		normalized := normalizeEmail(input.Email)
 		if normalized == "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "email is required"})
@@ -323,6 +384,10 @@ func RegisterUser(c *gin.Context) {
 		if input.ProviderID == "" {
 			input.ProviderID = normalized
 		}
+
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported provider"})
+		return
 	}
 
 	// 最低限のデータが揃っているか確認
@@ -406,25 +471,43 @@ func verifyGoogleToken(ctx context.Context, idToken string) (string, string, err
 }
 
 // Apple IDトークンの検証補助関数
-func verifyAppleToken(ctx context.Context, idToken string) (string, string, error) {
-	provider, err := oidc.NewProvider(ctx, "https://appleid.apple.com")
-	if err != nil {
-		return "", "", err
+func verifyAppleToken(ctx context.Context, idToken string) (sub string, email string, err error) {
+	clientID := strings.TrimSpace(os.Getenv("APPLE_CLIENT_ID"))
+	if clientID == "" {
+		return "", "", fmt.Errorf("APPLE_CLIENT_ID is not configured")
+	}
+	if strings.TrimSpace(idToken) == "" {
+		return "", "", fmt.Errorf("idToken is em1pty")
 	}
 
-	verifier := provider.Verifier(&oidc.Config{ClientID: os.Getenv("APPLE_CLIENT_ID")})
+	provider, err := oidc.NewProvider(ctx, "https://appleid.apple.com")
+	if err != nil {
+		return "", "", fmt.Errorf("failed to initialize apple oidc provider: %w", err)
+	}
+
+	verifier := provider.Verifier(&oidc.Config{
+		ClientID: clientID,
+	})
+
 	rawToken, err := verifier.Verify(ctx, idToken)
 	if err != nil {
-		return "", "", err
+		return "", "", fmt.Errorf("failed to verify apple id token: %w", err)
 	}
 
 	var claims struct {
-		Sub   string `json:"sub"`
-		Email string `json:"email"`
+		Sub           string `json:"sub"`
+		Email         string `json:"email"`
+		EmailVerified any    `json:"email_verified"` // Appleではboolまたはstringで返ることがある
 	}
 	if err := rawToken.Claims(&claims); err != nil {
-		return "", "", err
+		return "", "", fmt.Errorf("failed to parse apple token claims: %w", err)
 	}
 
-	return claims.Sub, claims.Email, nil
+	if strings.TrimSpace(claims.Sub) == "" {
+		return "", "", fmt.Errorf("apple token missing sub claim")
+	}
+
+	normEmail := normalizeEmail(claims.Email)
+
+	return claims.Sub, normEmail, nil
 }

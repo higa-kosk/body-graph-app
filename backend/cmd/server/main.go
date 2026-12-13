@@ -5,6 +5,7 @@ import (
 	"body-graph/backend/internal/handlers"
 	"body-graph/backend/internal/middleware"
 	"log"
+	"net/url"
 	"os"
 	"strings"
 
@@ -22,14 +23,15 @@ func main() {
 
 	r := gin.Default()
 
-	allowedIP := os.Getenv("IPAddress")
+	allowedOrigins := parseAllowedOrigins(
+		os.Getenv("ALLOWED_ORIGINS"),
+		os.Getenv("IPAddress"),
+		os.Getenv("APP_ENV"),
+	)
 
 	r.Use(cors.New(cors.Config{
 		AllowOriginFunc: func(origin string) bool {
-			if allowedIP != "" && strings.Contains(origin, allowedIP) {
-				return true
-			}
-			return strings.Contains(origin, "localhost")
+			return isOriginAllowed(origin, allowedOrigins)
 		},
 		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
 		AllowHeaders:     []string{"Origin", "Content-Type", "Authorization", "X-VIP-Key"},
@@ -73,6 +75,66 @@ func main() {
 		port = "8080"
 	}
 	r.Run(":" + port)
+}
+
+func parseAllowedOrigins(originsEnv, ipEnv, appEnv string) map[string]struct{} {
+	allowed := make(map[string]struct{})
+
+	for _, raw := range strings.Split(originsEnv, ",") {
+		if norm := normalizeOrigin(raw); norm != "" {
+			allowed[norm] = struct{}{}
+		}
+	}
+
+	// 既存のIPAddress環境変数との後方互換
+	if ip := strings.TrimSpace(ipEnv); ip != "" {
+		if strings.HasPrefix(ip, "http://") || strings.HasPrefix(ip, "https://") {
+			if norm := normalizeOrigin(ip); norm != "" {
+				allowed[norm] = struct{}{}
+			}
+		} else {
+			for _, scheme := range []string{"http", "https"} {
+				if norm := normalizeOrigin(scheme + "://" + ip); norm != "" {
+					allowed[norm] = struct{}{}
+				}
+			}
+		}
+	}
+
+	// 開発環境のみローカルオリジンを許可
+	if appEnv != "production" {
+		for _, devOrigin := range []string{
+			"http://localhost:8081",
+			"http://localhost:3000",
+			"http://127.0.0.1:8081",
+			"http://127.0.0.1:3000",
+			os.Getenv("IPAddress") + ":8081",
+			os.Getenv("IPAddress") + ":3000",
+		} {
+			if norm := normalizeOrigin(devOrigin); norm != "" {
+				allowed[norm] = struct{}{}
+			}
+		}
+	}
+
+	return allowed
+}
+
+func normalizeOrigin(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
+}
+
+func isOriginAllowed(origin string, allowed map[string]struct{}) bool {
+	norm := normalizeOrigin(origin)
+	if norm == "" {
+		return false
+	}
+	_, ok := allowed[norm]
+	return ok
 }
 
 // 環境に応じて適切な.envファイルを読み込み関数

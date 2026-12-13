@@ -24,6 +24,7 @@ type AuthOTP struct {
 	Email     string    `gorm:"size:255;uniqueIndex;not null" json:"email"`
 	Code      string    `gorm:"size:16;not null" json:"-"`
 	ExpiresAt time.Time `gorm:"index;not null" json:"expires_at"`
+	Attempts  int       `gorm:"default:0" json:"attempts"`
 }
 
 type TrustedDevice struct {

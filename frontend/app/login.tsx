@@ -1,7 +1,6 @@
 import React, { useState } from 'react'
 import {
 	ActivityIndicator,
-	Alert,
 	Modal,
 	Platform,
 	StyleSheet,
@@ -108,6 +107,12 @@ export default function LoginScreen() {
 	const [otpInput, setOtpInput] = useState('')
 	const [pendingEmailPayload, setPendingEmailPayload] = useState<AuthPayload | null>(null)
 
+	// 各画面・モーダル別のエラーメッセージ
+	const [authError, setAuthError] = useState('')
+	const [emailFormError, setEmailFormError] = useState('')
+	const [otpFormError, setOtpFormError] = useState('')
+	const [registerFormError, setRegisterFormError] = useState('')
+
 	// Google認証フックの設定
 	// ※clientIdにはGoogle Cloud Consoleで作成したWeb用、または各プラットフォーム用のクライアントIDを指定する
 	const [request, , promptAsync] = Google.useAuthRequest({
@@ -141,6 +146,7 @@ export default function LoginScreen() {
 	}
 
 	const openRegistrationModal = (payload: AuthPayload) => {
+		setRegisterFormError('')
 		setPendingUserData(payload)
 		setRegisterName(payload.name || generateDefaultUserName())
 		setModalVisible(true)
@@ -171,6 +177,7 @@ export default function LoginScreen() {
 	// Googleログインボタンが押された時
 	const handleGoogleLoginPress = async () => {
 		if (loading || isNavigating) return
+		setAuthError('')
 
 		try {
 			setLoading(true)
@@ -206,12 +213,11 @@ export default function LoginScreen() {
 					device_id: getDeviceId(),
 				})
 			} else {
-				console.log('Google Sing-In canceled or dismissed')
 				setLoading(false)
 			}
 		} catch (error: any) {
 			console.error('Google Login error:', error)
-			Alert.alert('ログイン失敗', 'Googleログインに失敗しました。')
+			setAuthError('Googleログインに失敗しました。')
 			setLoading(false)
 			setIsNavigating(false)
 		}
@@ -220,6 +226,7 @@ export default function LoginScreen() {
 	// Appleログインボタンが押された時
 	const handleAppleLoginPress = async () => {
 		if (loading || isNavigating) return
+		setAuthError('')
 
 		try {
 			setLoading(true)
@@ -242,7 +249,7 @@ export default function LoginScreen() {
 			await executeLogin(payload)
 		} catch (error: any) {
 			console.error('Apple Login error:', error)
-			Alert.alert('ログイン失敗', '認証に失敗しました。時間をおいて再度お試しください。')
+			setAuthError('Apple認証に失敗しました。')
 			setLoading(false)
 			setIsNavigating(false)
 		}
@@ -251,6 +258,9 @@ export default function LoginScreen() {
 	// メールアドレス入力モーダルを開く
 	const handleOpenEmailModal = () => {
 		if (loading || isNavigating) return
+		setAuthError('')
+		setEmailFormError('')
+		setOtpFormError('')
 		setEmailInput('')
 		setPasswordInput('')
 		setOtpInput('')
@@ -261,14 +271,15 @@ export default function LoginScreen() {
 	// メール+パスワード送信（信頼済み端末ならOTP省略）
 	const handleSubmitEmailForm = async () => {
 		if (loading || isNavigating) return
+		setEmailFormError('')
 
 		const trimmedEmail = emailInput.trim().toLowerCase()
 		if (!isValidEmail(trimmedEmail)) {
-			Alert.alert('入力エラー', '正しいメールアドレスを入力してください。')
+			setEmailFormError('正しいメールアドレスを入力してください')
 			return
 		}
 		if (!passwordInput || passwordInput.length < 8) {
-			Alert.alert('入力エラー', 'パスワードは8文字以上で入力してください。')
+			setEmailFormError('パスワードは8文字以上で入力してください。')
 			return
 		}
 
@@ -299,11 +310,12 @@ export default function LoginScreen() {
 
 			setEmailModalVisible(false)
 			setPendingEmailPayload(payload)
+			setOtpFormError('')
 			setOtpModalVisible(true)
 			setLoading(false)
 		} catch (error: any) {
 			console.error('Email login error:', error)
-			Alert.alert('認証エラー', 'メールアドレスでの手続きに失敗しました。')
+			setEmailFormError('メールアドレスでの手続きに失敗しました。入力内容や通信状況をご確認ください。')
 			setLoading(false)
 			setIsNavigating(false)
 		}
@@ -312,14 +324,15 @@ export default function LoginScreen() {
 	// 認証コード確認
 	const handleVerifyOtp = async () => {
 		if (!pendingEmailPayload || loading || isNavigating) return
+		setOtpFormError('')
 
 		const code = otpInput.trim()
 		if (IS_MOCK_AUTH && code !== MOCK_OTP_CODE && !/^\d{6}$/.test(code)) {
-			Alert.alert('認証コードエラー', `確認コードは${MOCK_OTP_CODE}（または6桁の数字）を入力してください。`)
+			setOtpFormError(`確認コードは${MOCK_OTP_CODE}（または6桁の数字）を入力してください。`)
 			return
 		}
 		if (!IS_MOCK_AUTH && code.length < 4) {
-			Alert.alert('認証コードエラー', '認証コードを入力してください。')
+			setOtpFormError('認証コードを入力してください。')
 			return
 		}
 
@@ -339,7 +352,12 @@ export default function LoginScreen() {
 			setPendingEmailPayload(null)
 		} catch (error: any) {
 			console.error('OTP verify error:', error)
-			Alert.alert('認証コードエラー', '認証コードの確認に失敗しました。')
+			const status = error?.response?.status
+			if (status == 429) {
+				setOtpFormError('試行回数の上限に達しました。最初からやり直してください。')
+			} else {
+				setOtpFormError('認証コードが正しくないか、有効期限が切れています。')
+			}
 			setLoading(false)
 			setIsNavigating(false)
 		}
@@ -348,10 +366,11 @@ export default function LoginScreen() {
 	// モーダルで「登録する」が選択された時の新規登録実行
 	const handleConfirmRegister = async () => {
 		if (!pendingUserData || loading || isNavigating) return
+		setRegisterFormError('')
 
 		const finalName = registerName.trim() || generateDefaultUserName()
 		if (finalName.length > 256) {
-			Alert.alert('入力エラー', 'ユーザー名は256文字以内で入力してください')
+			setRegisterFormError('ユーザー名は256文字以内で入力してください。')
 			return
 		}
 
@@ -378,7 +397,7 @@ export default function LoginScreen() {
 
 		} catch (error: any) {
 			console.error('Register error:', error)
-			Alert.alert('エラー', '新規登録処理に失敗しました')
+			setRegisterFormError('新規登録処理に失敗しました。')
 			setLoading(false)
 			setIsNavigating(false)
 		}
@@ -419,6 +438,11 @@ export default function LoginScreen() {
 				>
 					<Text style={styles.emailButtonText}>メールアドレスで登録・ログイン</Text>
 				</TouchableOpacity>
+				{authError !== '' && (
+					<View style={styles.errorBanner}>
+						<Text style={styles.errorText}>{authError}</Text>
+					</View>
+				)}
 
 				{showOverlay && (
 					<View style={styles.fullScreenOverlay} pointerEvents='auto'>
@@ -480,6 +504,11 @@ export default function LoginScreen() {
 							</Text>
 						</TouchableOpacity>
 
+						{emailFormError !== '' && (
+							<View style={styles.errorBanner}>
+								<Text style={styles.errorText}>{emailFormError}</Text>
+							</View>
+						)}
 						<View style={styles.modalButtons}>
 							<TouchableOpacity
 								style={[styles.modalBtn, styles.cancelBtn]}
@@ -523,6 +552,11 @@ export default function LoginScreen() {
 							editable={!showOverlay}
 						/>
 
+						{otpFormError !== '' && (
+							<View style={styles.errorBanner}>
+								<Text style={styles.errorText}>{otpFormError}</Text>
+							</View>
+						)}
 						<View style={styles.modalButtons}>
 							<TouchableOpacity
 								style={[styles.modalBtn, styles.cancelBtn]}
@@ -565,6 +599,11 @@ export default function LoginScreen() {
 							editable={!showOverlay}
 						/>
 
+						{registerFormError !== '' && (
+							<View style={styles.errorBanner}>
+								<Text style={styles.errorText}>{registerFormError}</Text>
+							</View>
+						)}
 						<View style={styles.modalButtons}>
 							<TouchableOpacity
 								style={[styles.modalBtn, styles.cancelBtn]}
@@ -793,5 +832,23 @@ const styles = StyleSheet.create({
 		color: '#e0fbfc',
 		fontSize: 14,
 		fontWeight: '600',
+	},
+	errorBanner: {
+		width: '100%',
+		backgroundColor: 'rgba(255, 107, 107, 0.14)',
+		borderWidth: 1,
+		borderColor: '#ff6b6b',
+		borderRadius: 10,
+		paddingVertical: 10,
+		paddingHorizontal: 12,
+		marginTop: 12,
+		marginBottom: 14,
+	},
+	errorText: {
+		color: '#ff6b6b',
+		fontSize: 13,
+		fontWeight: '600',
+		lineHeight: 18,
+		textAlign: 'center',
 	},
 })
