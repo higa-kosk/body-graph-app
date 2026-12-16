@@ -152,7 +152,7 @@ func loadEnv() {
 	}
 
 	// ローカル開発時のみ.env.developmentを読み込む
-	filename := "../.env.development"
+	filename := "../../.env.development"
 	// 指定したファイルを読み込む（ファイルが存在しない場合は警告をお出すかフォールバック）
 	err := godotenv.Load(filename)
 	if err != nil {

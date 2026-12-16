@@ -1,0 +1,1 @@
+NEVER wrap XML tags inside markdown code fences

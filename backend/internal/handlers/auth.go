@@ -4,13 +4,16 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"log"
 	"math/big"
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"body-graph/backend/internal/database"
+	"body-graph/backend/internal/mailer"
 	"body-graph/backend/internal/middleware"
 	"body-graph/backend/internal/models"
 
@@ -19,6 +22,19 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm/clause"
 )
+
+var (
+	otpMailer     mailer.Sender
+	otpMailerOnce sync.Once
+	otpMailerErr  error
+)
+
+func getOTPMailer() (mailer.Sender, error) {
+	otpMailerOnce.Do(func() {
+		otpMailer, otpMailerErr = mailer.NewFromEnv()
+	})
+	return otpMailer, otpMailerErr
+}
 
 func normalizeEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
@@ -121,9 +137,24 @@ func SendAuthCode(c *gin.Context) {
 		return
 	}
 
-	// TODO: 本番環境ではメール送信サービス（SES/SendGrid/SMTP等）経由で送信する
-	// 本番ログにOTPコードが残らない様、開発環境のみ出力する
-	if os.Getenv("APP_ENV") != "production" {
+	sender, err := getOTPMailer()
+	if err != nil {
+		log.Printf("mailer initialization error: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "mail service configuration error"})
+		return
+	}
+
+	sendCtx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+	defer cancel()
+
+	if err := sender.SendOTP(sendCtx, email, code); err != nil {
+		log.Printf("failed to send otp email to %s: %v", email, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to send verification code"})
+		return
+	}
+
+	// 本番ログにOTPコードが残らない様、開発環境かつログドライバ利用時のみ出力する
+	if os.Getenv("APP_ENV") != "production" && strings.ToLower(strings.TrimSpace(os.Getenv("MAIL_DRIVER"))) == "log" {
 		fmt.Printf("Auth OTP for %s: %s (valid for 10m)\n", email, code)
 	}
 
