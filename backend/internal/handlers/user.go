@@ -33,7 +33,7 @@ func GetMe(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"data": user})
+	c.JSON(http.StatusOK, gin.H{"data": user.ToResponse()})
 }
 
 // PUT /me/name： 登録する（された）名前を変更する
@@ -84,7 +84,7 @@ func UpdateName(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"message": "name updated",
 		"name":    user.Name,
-		"data":    user,
+		"data":    user.ToResponse(),
 	})
 }
 
@@ -102,8 +102,9 @@ func UpdateHeight(c *gin.Context) {
 		return
 	}
 
-	if input.Height <= 0 || input.Height > 300 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "height must be between 0 and 300"})
+	userInput := models.UpdateUserInput{Height: &input.Height}
+	if err := userInput.Validate(); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 

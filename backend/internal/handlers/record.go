@@ -26,15 +26,25 @@ func CreateRecord(c *gin.Context) {
 		return
 	}
 
-	var input RecordInput
+	var input models.CreateRecordInput
 	if err := c.ShouldBindJSON(&input); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
+	if err := input.Validate(); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	recordedAt := time.Now()
+	if input.RecordedAt != nil {
+		recordedAt = *input.RecordedAt
+	}
+
 	record := models.Record{
 		UserID:     userID.(uint),
-		RecordedAt: input.RecordedAt,
+		RecordedAt: recordedAt,
 		Weight:     input.Weight,
 		BodyFat:    input.BodyFat,
 		Steps:      input.Steps,
@@ -46,7 +56,10 @@ func CreateRecord(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusCreated, gin.H{"message": "record created successfully", "data": record})
+	c.JSON(http.StatusCreated, gin.H{
+		"message": "record created successfully",
+		"data":    record.ToResponse(),
+	})
 }
 
 func GetRecords(c *gin.Context) {
@@ -79,5 +92,10 @@ func GetRecords(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"data": records})
+	responses := make([]models.RecordResponse, 0, len(records))
+	for _, r := range records {
+		responses = append(responses, r.ToResponse())
+	}
+
+	c.JSON(http.StatusOK, gin.H{"data": responses})
 }
