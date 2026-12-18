@@ -18,13 +18,24 @@ type Claims struct {
 	jwt.RegisteredClaims
 }
 
-func jwtSecret() []byte {
-	return []byte(os.Getenv("JWT_SECRET"))
+func getJWTSecret() ([]byte, error) {
+	secret := strings.TrimSpace(os.Getenv("JWT_SECRET"))
+	if secret == "" {
+		return nil, errors.New("JWT_SECRET is not set")
+	}
+	return []byte(secret), nil
 }
 
 // AuthMiddleware Bearer トークン認証ミドルウェア
 func AuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		secret, err := getJWTSecret()
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "authentication configuration error"})
+			c.Abort()
+			return
+		}
+
 		authHeader := c.GetHeader("Authorization")
 		if authHeader == "" {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "認証が必要です"})
@@ -32,14 +43,14 @@ func AuthMiddleware() gin.HandlerFunc {
 			return
 		}
 
-		parts := strings.Split(authHeader, " ")
-		if len(parts) != 2 || parts[0] != "Bearer" {
+		fields := strings.Fields(authHeader)
+		if len(fields) != 2 || !strings.EqualFold(fields[0], "Bearer") {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "無効な認証形式です"})
 			c.Abort()
 			return
 		}
 
-		tokenString := parts[1]
+		tokenString := fields[1]
 		claims := &Claims{}
 
 		// トークンの検証と、アルゴリズムの厳格なチェック（HMACの強制）
@@ -47,7 +58,7 @@ func AuthMiddleware() gin.HandlerFunc {
 			if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
 				return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
 			}
-			return jwtSecret(), nil
+			return secret, nil
 		})
 
 		if err != nil || !token.Valid {
@@ -65,10 +76,10 @@ func AuthMiddleware() gin.HandlerFunc {
 // GenerateToken JWTトークンを生成するヘルパー関数
 func GenerateToken(userID uint) (string, error) {
 	// 環境変数からシークレットキーを取得（設定されていない場合のフォールバックやエラーハンドリングも考慮）
-	secret := os.Getenv("JWT_SECRET")
-	if secret == "" {
+	secret, err := getJWTSecret()
+	if err != nil {
 		// JWT_SECRETが空の場合はエラーを返す
-		return "", errors.New("JWT_SECRET is not set")
+		return "", err
 	}
 
 	now := time.Now()

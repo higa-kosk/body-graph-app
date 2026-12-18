@@ -237,7 +237,7 @@ func VerifyAuthCode(c *gin.Context) {
 // ソーシャルログイン／メールログインの存在確認・ログイン処理
 func SocialLogin(c *gin.Context) {
 	var input struct {
-		Provider    string `json:"provider" binding:"required"` // "apple" or "google"
+		Provider    string `json:"provider" binding:"required"` // "google", "apple", "email"
 		ProviderID  string `json:"provider_id"`                 // プロバイダ固有のID
 		Email       string `json:"email"`
 		Name        string `json:"name"`
@@ -253,7 +253,12 @@ func SocialLogin(c *gin.Context) {
 	}
 
 	// Googleログインの場合、バックエンドでIDトークンを検証してProviderIDとEmailを確定させる
-	if input.Provider == "google" && input.IDToken != "" {
+	switch input.Provider {
+	case "google":
+		if strings.TrimSpace(input.IDToken) == "" {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "google id token is required"})
+			return
+		}
 		sub, verifiedEmail, err := verifyGoogleToken(c.Request.Context(), input.IDToken)
 		if err != nil {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid google id token"})
@@ -264,24 +269,27 @@ func SocialLogin(c *gin.Context) {
 		if verifiedEmail != "" {
 			input.Email = verifiedEmail
 		}
-	}
 
 	// 続：Appleの場合
-	if input.Provider == "apple" && input.IDToken != "" {
+	case "apple":
+		if strings.TrimSpace(input.IDToken) == "" {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "apple id token is required"})
+			return
+		}
 		sub, verifiedEmail, err := verifyAppleToken(c.Request.Context(), input.IDToken)
 		if err != nil {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid apple id token"})
 			return
 		}
+
 		// 改ざんを防ぐ為、検証済みのsub（Appleのユーザー一意ID）をProviderIDとして採用
 		input.ProviderID = sub
 		if verifiedEmail != "" {
 			input.Email = verifiedEmail
 		}
-	}
 
 	// メール認証の場合、メールアドレスを正規化してProviderIDにも利用
-	if input.Provider == "email" {
+	case "email":
 		normalized := normalizeEmail(input.Email)
 		if normalized == "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "email is required"})
@@ -295,6 +303,10 @@ func SocialLogin(c *gin.Context) {
 		if input.ProviderID == "" {
 			input.ProviderID = normalized
 		}
+
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported provider"})
+		return
 	}
 
 	// 最低限のデータが揃っているか確認
@@ -368,7 +380,7 @@ func RegisterUser(c *gin.Context) {
 
 	// Googleログインの場合、バックエンドでIDトークンを検証してProviderIDとEmailを確定させる
 	case "google":
-		if input.IDToken != "" {
+		if strings.TrimSpace(input.IDToken) == "" {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "google id token is required"})
 			return
 		}
@@ -385,7 +397,7 @@ func RegisterUser(c *gin.Context) {
 
 	// 続：Appleの場合
 	case "apple":
-		if input.IDToken != "" {
+		if strings.TrimSpace(input.IDToken) == "" {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "apple id token is required"})
 			return
 		}
@@ -479,12 +491,20 @@ func RegisterUser(c *gin.Context) {
 
 // Google IDトークンの検証補助関数
 func verifyGoogleToken(ctx context.Context, idToken string) (string, string, error) {
+	clientID := strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID"))
+	if clientID == "" {
+		return "", "", fmt.Errorf("GOOGLE_CLIENT_ID is not configured")
+	}
+	if strings.TrimSpace(idToken) == "" {
+		return "", "", fmt.Errorf("idToken is empty")
+	}
+
 	provider, err := oidc.NewProvider(ctx, "https://accounts.google.com")
 	if err != nil {
 		return "", "", err
 	}
 
-	verifier := provider.Verifier(&oidc.Config{ClientID: os.Getenv("GOOGLE_CLIENT_ID")})
+	verifier := provider.Verifier(&oidc.Config{ClientID: clientID})
 	rawToken, err := verifier.Verify(ctx, idToken)
 	if err != nil {
 		return "", "", err
@@ -508,7 +528,7 @@ func verifyAppleToken(ctx context.Context, idToken string) (sub string, email st
 		return "", "", fmt.Errorf("APPLE_CLIENT_ID is not configured")
 	}
 	if strings.TrimSpace(idToken) == "" {
-		return "", "", fmt.Errorf("idToken is em1pty")
+		return "", "", fmt.Errorf("idToken is empty")
 	}
 
 	provider, err := oidc.NewProvider(ctx, "https://appleid.apple.com")
