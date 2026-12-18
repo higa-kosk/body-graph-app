@@ -26,6 +26,7 @@ type Sender interface {
 func NewFromEnv() (Sender, error) {
 	driver := strings.ToLower(strings.TrimSpace(os.Getenv("MAIL_DRIVER")))
 	from := strings.TrimSpace(os.Getenv("MAIL_FROM"))
+	isProd := strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production")
 
 	switch driver {
 	case "resend":
@@ -59,6 +60,9 @@ func NewFromEnv() (Sender, error) {
 		}, nil
 
 	case "", "log":
+		if isProd {
+			return nil, errors.New("MAIL_DRIVER=log is not allowed in production")
+		}
 		return &LogSender{}, nil
 
 	default:

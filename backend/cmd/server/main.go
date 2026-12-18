@@ -18,6 +18,9 @@ func main() {
 	// 環境変数の切り替えと.envの読み込み
 	loadEnv()
 
+	// 起動時の必須シークレット検証（設定漏れによる起動を防止）
+	validateRequiredEnv()
+
 	// DB接続
 	database.ConnectDB()
 
@@ -74,7 +77,22 @@ func main() {
 	if port == "" {
 		port = "8080"
 	}
-	r.Run(":" + port)
+	if err := r.Run(":" + port); err != nil {
+		log.Fatal("Failed to start server: ", err)
+	}
+}
+
+func validateRequiredEnv() {
+	missing := []string{}
+	if strings.TrimSpace(os.Getenv("JWT_SECRET")) == "" {
+		missing = append(missing, "JWT_SECRET")
+	}
+	if strings.TrimSpace(os.Getenv("VIP_SECRET_KEY")) == "" {
+		missing = append(missing, "VIP_SECRET_KEY")
+	}
+	if len(missing) > 0 {
+		log.Fatalf("Missing required environment variables: %s", strings.Join(missing, ", "))
+	}
 }
 
 func parseAllowedOrigins(originsEnv, ipEnv, appEnv string) map[string]struct{} {
@@ -86,31 +104,29 @@ func parseAllowedOrigins(originsEnv, ipEnv, appEnv string) map[string]struct{} {
 		}
 	}
 
-	// 既存のIPAddress環境変数との後方互換
-	if ip := strings.TrimSpace(ipEnv); ip != "" {
-		if strings.HasPrefix(ip, "http://") || strings.HasPrefix(ip, "https://") {
-			if norm := normalizeOrigin(ip); norm != "" {
-				allowed[norm] = struct{}{}
-			}
-		} else {
-			for _, scheme := range []string{"http", "https"} {
-				if norm := normalizeOrigin(scheme + "://" + ip); norm != "" {
-					allowed[norm] = struct{}{}
-				}
-			}
-		}
-	}
-
-	// 開発環境のみローカルオリジンを許可
+	// 開発環境のみローカルオリジンを許可（本番ではALLOWED_ORIGINSを明示指定）
 	if appEnv != "production" {
-		for _, devOrigin := range []string{
+		devCandidates := []string{
 			"http://localhost:8081",
 			"http://localhost:3000",
 			"http://127.0.0.1:8081",
 			"http://127.0.0.1:3000",
 			os.Getenv("IPAddress") + ":8081",
 			os.Getenv("IPAddress") + ":3000",
-		} {
+		}
+
+		// 既存のIPAddress環境変数との後方互換
+		if ip := strings.TrimSpace(ipEnv); ip != "" {
+			if strings.HasPrefix(ip, "http://") || strings.HasPrefix(ip, "https://") {
+				devCandidates = append(devCandidates, ip)
+			} else {
+				devCandidates = append(devCandidates,
+					"http://"+ip+":8081",
+					"http://"+ip+":3000",
+				)
+			}
+		}
+		for _, devOrigin := range devCandidates {
 			if norm := normalizeOrigin(devOrigin); norm != "" {
 				allowed[norm] = struct{}{}
 			}
@@ -154,8 +170,7 @@ func loadEnv() {
 	// ローカル開発時のみ.env.developmentを読み込む
 	filename := "../../.env.development"
 	// 指定したファイルを読み込む（ファイルが存在しない場合は警告をお出すかフォールバック）
-	err := godotenv.Load(filename)
-	if err != nil {
+	if err := godotenv.Load(filename); err != nil {
 		log.Printf("Warning: Could not load %s file: %v. Falling back to system environment variables.", filename, err)
 	} else {
 		log.Printf("Loaded environment from %s", filename)
