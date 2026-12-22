@@ -1,5 +1,5 @@
 # 1. ビルドステージ
-FROM golang:1.27-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
 
 WORKDIR /app
 
@@ -21,7 +21,7 @@ RUN apk --no-cache add ca-certificates tzdata && \
 	adduser -D -u 10001 appuser
 
 WORKDIR /app
-COPY --from=builder /out/server /app/server
+COPY --chown=appuser:appuser --from=builder /out/server /app/server
 
 ENV TZ=Asia/Tokyo
 EXPOSE 8080

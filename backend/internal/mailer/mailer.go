@@ -3,15 +3,18 @@ package mailer
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/smtp"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -19,6 +22,15 @@ import (
 // 今後SES/SendGrid/別SMTPに切り替える時はこの実装を差替える
 type Sender interface {
 	SendOTP(ctx context.Context, toEmail, code string) error
+}
+
+func parseBoolEnv(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
 }
 
 // NewFromEnvは環境変数MAIL_SENDERに応じて適切な送信ドライバを返す
@@ -51,12 +63,18 @@ func NewFromEnv() (Sender, error) {
 		if host == "" || from == "" {
 			return nil, errors.New("SMTP_HOST and MAIL_FROM are required when MAIL_DRIVER=smtp")
 		}
+
+		// 本番環境ではTLS接続を強制（開発環境はSMTP_REQUIRE_TLSで任意指定可能）
+		requireTLS := isProd || parseBoolEnv("SMTP_REQUIRE_TLS")
+
 		return &SMTPSender{
-			Host: host,
-			Port: port,
-			User: user,
-			Pass: pass,
-			From: from,
+			Host:       host,
+			Port:       port,
+			User:       user,
+			Pass:       pass,
+			From:       from,
+			RequireTLS: requireTLS,
+			Timeout:    10 * time.Second,
 		}, nil
 
 	case "", "log":
@@ -128,34 +146,159 @@ func (s *ResendSender) SendOTP(ctx context.Context, toEmail, code string) error 
 // --- 2. 汎用SMTP実装（将来の切り替え用） ---
 
 type SMTPSender struct {
-	Host string
-	Port string
-	User string
-	Pass string
-	From string
+	Host       string
+	Port       string
+	User       string
+	Pass       string
+	From       string
+	RequireTLS bool
+	Timeout    time.Duration
 }
 
-func (s *SMTPSender) SendOTP(_ context.Context, toEmail, code string) error {
+func sanitizeHeaderValue(v string) string {
+	return strings.NewReplacer("\r", "", "\n", "").Replace(strings.TrimSpace(v))
+}
+
+func (s *SMTPSender) SendOTP(ctx context.Context, toEmail, code string) error {
+	timeout := s.Timeout
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	sendCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
 	subject, textBody := buildOTPMessage(code)
+	safeFrom := sanitizeHeaderValue(s.From)
+	safeTo := sanitizeHeaderValue(toEmail)
+	safeSubject := sanitizeHeaderValue(subject)
 
 	msg := strings.Join([]string{
-		fmt.Sprintf("From: %s", s.From),
-		fmt.Sprintf("To: %s", toEmail),
-		fmt.Sprintf("Subject: %s", subject),
+		fmt.Sprintf("From: %s", safeFrom),
+		fmt.Sprintf("To: %s", safeTo),
+		fmt.Sprintf("Subject: %s", safeSubject),
 		"MIME-Version: 1.0",
 		"Content-Type: text/plain; charset=UTF-8",
 		"",
 		textBody,
 	}, "\r\n")
 
-	addr := fmt.Sprintf("%s:%s", s.Host, s.Port)
-	var auth smtp.Auth
-	if s.User != "" && s.Pass != "" {
-		auth = smtp.PlainAuth("", s.User, s.Pass, s.Host)
+	addr := net.JoinHostPort(s.Host, s.Port)
+	tlsConfig := &tls.Config{
+		ServerName: s.Host,
+		MinVersion: tls.VersionTLS12,
 	}
 
-	if err := smtp.SendMail(addr, auth, s.From, []string{toEmail}, []byte(msg)); err != nil {
-		return fmt.Errorf("smtp send mail: %w", err)
+	var (
+		connMu sync.Mutex
+		conn   net.Conn
+		closed bool
+	)
+
+	setConn := func(c net.Conn) bool {
+		connMu.Lock()
+		defer connMu.Unlock()
+		if closed {
+			_ = c.Close()
+			return false
+		}
+		conn = c
+		return true
+	}
+
+	stopAfterFunc := context.AfterFunc(sendCtx, func() {
+		connMu.Lock()
+		closed = true
+		c := conn
+		connMu.Unlock()
+		if c != nil {
+			_ = c.Close()
+		}
+	})
+	defer stopAfterFunc()
+
+	var client *smtp.Client
+	var err error
+
+	// ポート465は暗黙的TLS（SMTPS）、それ以外はTCP接続後にSTARTTLSを試行
+	if s.Port == "465" {
+		dialer := &tls.Dialer{Config: tlsConfig}
+		tlsConn, dialErr := dialer.DialContext(sendCtx, "tcp", addr)
+		if err != nil {
+			return fmt.Errorf("smtp tls dial: %w", dialErr)
+		}
+		if !setConn(tlsConn) {
+			return fmt.Errorf("smtp send mail canceled: %w", sendCtx.Err())
+		}
+
+		client, err = smtp.NewClient(conn, s.Host)
+		if err != nil {
+			_ = tlsConn.Close()
+			return fmt.Errorf("smtp new client: %w", err)
+		}
+	} else {
+		var dialer net.Dialer
+		tcpConn, dialErr := dialer.DialContext(sendCtx, "tcp", addr)
+		if dialErr != nil {
+			return fmt.Errorf("smtp dial: %w", dialErr)
+		}
+		if !setConn(tcpConn) {
+			return fmt.Errorf("smtp send mail canceled: %w", sendCtx.Err())
+		}
+
+		client, err = smtp.NewClient(conn, s.Host)
+		if err != nil {
+			_ = tcpConn.Close()
+			return fmt.Errorf("smtp new client: %w", err)
+		}
+
+		if ok, _ := client.Extension("STARTTLS"); ok {
+			if err := client.StartTLS(tlsConfig); err != nil {
+				_ = client.Close()
+				return fmt.Errorf("smtp starttls: %w", err)
+			}
+		} else if s.RequireTLS {
+			_ = client.Close()
+			return errors.New("smtp server does not support STARTTLS while TLS is required")
+		}
+	}
+	defer func() {
+		if client != nil {
+			_ = client.Quit()
+		}
+	}()
+
+	if s.User != "" && s.Pass != "" {
+		tlsOK, _ := client.Extension("AUTH")
+		if s.RequireTLS && !tlsOK {
+			return errors.New("smtp AUTH not advertised")
+		}
+		auth := smtp.PlainAuth("", s.User, s.Pass, s.Host)
+		if err := client.Auth(auth); err != nil {
+			return fmt.Errorf("smtp auth: %w", err)
+		}
+	}
+
+	if err := client.Mail(safeFrom); err != nil {
+		return fmt.Errorf("smtp mail from: %w", err)
+	}
+	if err := client.Rcpt(safeTo); err != nil {
+		return fmt.Errorf("smtp rcpt tp: %w", err)
+	}
+
+	w, err := client.Data()
+	if err != nil {
+		return fmt.Errorf("smtp data: %w", err)
+	}
+	if _, err := w.Write([]byte(msg)); err != nil {
+		_ = w.Close()
+		return fmt.Errorf("smtp write body: %w", err)
+	}
+	if err := w.Close(); err != nil {
+		return fmt.Errorf("smtp close body: %w", err)
+	}
+
+	if sendCtx.Err() != nil {
+		return fmt.Errorf("smtp send mail timed out or canceled: %w", sendCtx.Err())
 	}
 	return nil
 }

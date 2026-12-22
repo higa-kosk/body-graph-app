@@ -4,7 +4,7 @@ services:
     container_name: bodygraph-db
     restart: unless-stopped
     command: postgres -c shared_buffers=128MB -c max_connections=40
-    mem_limit: 256m
+    mem_limit: ${DB_MEM_LIMIT:-256m}
     environment:
       POSTGRES_DB: ${DB_NAME:-bodygraph}
       POSTGRES_USER: ${DB_USER:-bodygraph}
@@ -30,7 +30,7 @@ services:
     pull_policy: always
     container_name: bodygraph-backend
     restart: unless-stopped
-    mem_limit: 128m
+    mem_limit: ${BACKEND_MEM_LIMIT:-128m}
     env_file:
       - ./.env.production
     environment:
@@ -38,6 +38,7 @@ services:
       PORT: "8080"
       DB_HOST: db
       DB_PORT: "5432"
+      GOMEMLIMIT: ${GOMEMLIMIT:-96MiB}
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:
