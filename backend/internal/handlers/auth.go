@@ -23,10 +23,20 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+const authCookieMaxAgeSec = 7 * 24 * 60 * 60
+
 var (
 	otpMailer     mailer.Sender
 	otpMailerOnce sync.Once
 	otpMailerErr  error
+
+	googleProviderOnce sync.Once
+	googleProvider     *oidc.Provider
+	googleProviderErr  error
+
+	appleProviderOnce sync.Once
+	appleProvider     *oidc.Provider
+	appleProviderErr  error
 )
 
 func getOTPMailer() (mailer.Sender, error) {
@@ -34,6 +44,24 @@ func getOTPMailer() (mailer.Sender, error) {
 		otpMailer, otpMailerErr = mailer.NewFromEnv()
 	})
 	return otpMailer, otpMailerErr
+}
+
+func getGoogleOIDCProvider(ctx context.Context) (*oidc.Provider, error) {
+	googleProviderOnce.Do(func() {
+		initCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		googleProvider, googleProviderErr = oidc.NewProvider(initCtx, "https://accounts.google.com")
+	})
+	return googleProvider, googleProviderErr
+}
+
+func getAppleOIDCProvider(ctx context.Context) (*oidc.Provider, error) {
+	appleProviderOnce.Do(func() {
+		initCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		appleProvider, appleProviderErr = oidc.NewProvider(initCtx, "https://appleid.apple.com")
+	})
+	return appleProvider, appleProviderErr
 }
 
 func normalizeEmail(email string) string {
@@ -154,7 +182,8 @@ func SendAuthCode(c *gin.Context) {
 	}
 
 	// 本番ログにOTPコードが残らない様、開発環境かつログドライバ利用時のみ出力する
-	if os.Getenv("APP_ENV") != "production" && strings.ToLower(strings.TrimSpace(os.Getenv("MAIL_DRIVER"))) == "log" {
+	if !strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") &&
+		strings.ToLower(strings.TrimSpace(os.Getenv("MAIL_DRIVER"))) == "log" {
 		fmt.Printf("Auth OTP for %s: %s (valid for 10m)\n", email, code)
 	}
 
@@ -318,7 +347,6 @@ func SocialLogin(c *gin.Context) {
 	var user models.User
 	// ProviderIDでユーザーを検索（モデル側でuniqueIndexになっている前提）
 	result := database.DB.Where("provider_id = ?", input.ProviderID).First(&user)
-
 	if result.Error != nil {
 		// 【未登録の場合】：勝手に作らず、「確認が必要」であることをフロントに伝える
 		c.JSON(http.StatusOK, gin.H{
@@ -349,6 +377,8 @@ func SocialLogin(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate token"})
 		return
 	}
+
+	middleware.SetAuthCookie(c, token, authCookieMaxAgeSec)
 
 	c.JSON(http.StatusOK, gin.H{
 		"status": "logged_in",
@@ -483,9 +513,20 @@ func RegisterUser(c *gin.Context) {
 		return
 	}
 
+	middleware.SetAuthCookie(c, token, authCookieMaxAgeSec)
+
 	c.JSON(http.StatusCreated, gin.H{
 		"status": "registered_and_logged_in",
 		"token":  token,
+	})
+}
+
+// ログアウト処理（WebのHttpOnly Cookieを失効させる）
+func Logout(c *gin.Context) {
+	middleware.ClearAuthCookie(c)
+	c.JSON(http.StatusOK, gin.H{
+		"status":  "logged_out",
+		"message": "Logged out.",
 	})
 }
 
@@ -499,7 +540,7 @@ func verifyGoogleToken(ctx context.Context, idToken string) (string, string, err
 		return "", "", fmt.Errorf("idToken is empty")
 	}
 
-	provider, err := oidc.NewProvider(ctx, "https://accounts.google.com")
+	provider, err := getGoogleOIDCProvider(ctx)
 	if err != nil {
 		return "", "", err
 	}
@@ -531,7 +572,7 @@ func verifyAppleToken(ctx context.Context, idToken string) (sub string, email st
 		return "", "", fmt.Errorf("idToken is empty")
 	}
 
-	provider, err := oidc.NewProvider(ctx, "https://appleid.apple.com")
+	provider, err := getAppleOIDCProvider(ctx)
 	if err != nil {
 		return "", "", fmt.Errorf("failed to initialize apple oidc provider: %w", err)
 	}

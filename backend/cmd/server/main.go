@@ -8,11 +8,16 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
 )
+
+func isProduction() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production")
+}
 
 func main() {
 	// 環境変数の切り替えと.envの読み込み
@@ -21,10 +26,18 @@ func main() {
 	// 起動時の必須シークレット検証（設定漏れによる起動を防止）
 	validateRequiredEnv()
 
+	if isProduction() {
+		gin.SetMode(gin.ReleaseMode)
+	}
 	// DB接続
 	database.ConnectDB()
 
 	r := gin.Default()
+
+	// ホスト側Nginx（127.0.0.1）からの転送のみ信頼する
+	if err := r.SetTrustedProxies([]string{"127.0.0.1"}); err != nil {
+		log.Fatal("Failed to set trusted proxies: ", err)
+	}
 
 	allowedOrigins := parseAllowedOrigins(
 		os.Getenv("ALLOWED_ORIGINS"),
@@ -40,6 +53,7 @@ func main() {
 		AllowHeaders:     []string{"Origin", "Content-Type", "Authorization", "X-VIP-Key"},
 		ExposeHeaders:    []string{"Content-Length"},
 		AllowCredentials: true,
+		MaxAge:           12 * time.Hour,
 	}))
 
 	api := r.Group("/api/v1")
@@ -54,6 +68,7 @@ func main() {
 		publicGroup.Use(middleware.VIPKeyMiddleware())
 		{
 			publicGroup.POST("/auth/login", handlers.SocialLogin)
+			publicGroup.POST("/auth/logout", handlers.Logout)
 			publicGroup.POST("/auth/register", handlers.RegisterUser)
 			publicGroup.POST("/auth/send-code", handlers.SendAuthCode)
 			publicGroup.POST("/auth/verify-code", handlers.VerifyAuthCode)
@@ -63,7 +78,6 @@ func main() {
 		secureGroup := api.Group("/")
 		secureGroup.Use(middleware.VIPKeyMiddleware())
 		secureGroup.Use(middleware.AuthMiddleware())
-		//secureGroup.Use(TempAuthMiddleware()) // 本物のAuthMiddlewareの代わりにこれを挟む
 		{
 			secureGroup.POST("/records", handlers.CreateRecord)
 			secureGroup.GET("/records", handlers.GetRecords)
@@ -73,7 +87,7 @@ func main() {
 		}
 	}
 
-	port := os.Getenv("PORT")
+	port := strings.TrimSpace(os.Getenv("PORT"))
 	if port == "" {
 		port = "8080"
 	}
@@ -97,22 +111,27 @@ func validateRequiredEnv() {
 
 func parseAllowedOrigins(originsEnv, ipEnv, appEnv string) map[string]struct{} {
 	allowed := make(map[string]struct{})
+	prod := strings.EqualFold(strings.TrimSpace(appEnv), "production")
 
 	for _, raw := range strings.Split(originsEnv, ",") {
-		if norm := normalizeOrigin(raw); norm != "" {
-			allowed[norm] = struct{}{}
+		norm := normalizeOrigin(raw)
+		if norm == "" {
+			continue
 		}
+		if prod && strings.HasPrefix(norm, "http://") {
+			log.Printf("Ignoring insecure http origin in production ALLOWED_ORIGINS: %s", norm)
+			continue
+		}
+		allowed[norm] = struct{}{}
 	}
 
-	// 開発環境のみローカルオリジンを許可（本番ではALLOWED_ORIGINSを明示指定）
-	if appEnv != "production" {
+	// 開発環境のみローカル/IPオリジンを許可（本番ではALLOWED_ORIGINSを明示指定）
+	if !prod {
 		devCandidates := []string{
 			"http://localhost:8081",
 			"http://localhost:3000",
 			"http://127.0.0.1:8081",
 			"http://127.0.0.1:3000",
-			os.Getenv("IPAddress") + ":8081",
-			os.Getenv("IPAddress") + ":3000",
 		}
 
 		// 既存のIPAddress環境変数との後方互換
@@ -126,6 +145,7 @@ func parseAllowedOrigins(originsEnv, ipEnv, appEnv string) map[string]struct{} {
 				)
 			}
 		}
+
 		for _, devOrigin := range devCandidates {
 			if norm := normalizeOrigin(devOrigin); norm != "" {
 				allowed[norm] = struct{}{}
@@ -155,14 +175,8 @@ func isOriginAllowed(origin string, allowed map[string]struct{}) bool {
 
 // 環境に応じて適切な.envファイルを読み込み関数
 func loadEnv() {
-	// APP_ENVが指定されていなければデフォルトで"development"にする
-	env := os.Getenv("APP_ENV")
-	if env == "" {
-		env = "development"
-	}
-
 	// 本番環境では.envファイルを読まず、システム環境変数をそのまま使う
-	if env == "production" {
+	if isProduction() {
 		log.Println("Running in production mode: using system environment variables")
 		return
 	}
@@ -174,13 +188,5 @@ func loadEnv() {
 		log.Printf("Warning: Could not load %s file: %v. Falling back to system environment variables.", filename, err)
 	} else {
 		log.Printf("Loaded environment from %s", filename)
-	}
-}
-
-// テスト用に常に userID = 1をセットするだけの簡易ミドルウェア
-func TempAuthMiddleware() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		c.Set("user_id", uint(1)) // 仮のユーザーIDをセット
-		c.Next()
 	}
 }
