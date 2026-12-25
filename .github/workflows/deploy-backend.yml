@@ -22,7 +22,7 @@ jobs:
 
       - uses: docker/build-push-action@v6
         with:
-          context: ../backend
-          file: ../backend/Dockerfile
+          context: ./backend
+          file: ./backend/Dockerfile
           push: true
           tags: ghcr.io/higa-kosk/body-graph-backend:latest
